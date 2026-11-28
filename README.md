@@ -22,6 +22,12 @@ Raw German words or phrases are pasted in, enriched by GPT-4o (article, English 
 | 5 | **Report** | Worst-performing items report with Plotly charts |
 | 6 | **Export Pack** | Generate a focused study pack (TSV / CSV) from weakest items |
 | 7 | **AI Agent** | Chat with GPT-4o about your vocabulary DB — find words by theme, surface weak spots |
+| 8 | **Explainers** | Interactive grammar widgets (Konjunktiv II) |
+| 9 | **Chat Import** | Paste a tutor chat (e.g. Teams) → clutter removed, each line sorted (word, phrase, correction, definition, homework, chit-chat…), duplicates flagged → review → enrich → save |
+
+Optional `.env` entries for Chat Import: `CHAT_TUTOR_NAME` and `CHAT_MY_NAME` (display names as they appear in the chat) prefill the speaker fields.
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for where this is heading (one phone-first app).
 
 ---
 
@@ -68,12 +74,15 @@ pages/
   5_Report.py               # Worst-performers report
   6_Export_Pack.py          # Weak-item study pack generator
   7_AI_Agent.py             # GPT-4o chat agent with DB tool calls
+  8_Explainers.py           # Interactive grammar widgets
+  9_Chat_Import.py          # Tutor-chat paste → triage → review → enrich → DB
 german_pipeline/
   storage.py                # SQLite schema, CRUD, stats queries
   drills.py                 # MCQ and typed-answer drill logic
   grade.py                  # Answer grading helpers
   ingest_export.py          # File parsing + DB import pipeline
   agent.py                  # Agent tool definitions + run_chat()
+  chat_import.py            # Chat pre-clean, LLM triage, DB duplicate check, row building
 src/
   anki_vocab_export.py      # Standalone script version of the pipeline
   vocab_export_core.py      # GPT-4o enrichment core (used by pages)
