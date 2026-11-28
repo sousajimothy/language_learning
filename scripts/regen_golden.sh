@@ -10,7 +10,7 @@
 #   bash scripts/regen_golden.sh --verify    # verify – generate to temp dir,
 #                                            #          compare structure only*
 #
-# * GPT-4o is non-deterministic, so exact-text diffs will almost always differ.
+# * LLM output is non-deterministic, so exact-text diffs will almost always differ.
 #   --verify checks row count, column names, and source Deutsch values instead.
 #
 # Requirements:
@@ -88,19 +88,23 @@ echo ""
 export REGEN_INPUT_FILE="$INPUT_FILE"
 export REGEN_TSV_OUT="$OUT_TSV"
 export REGEN_XLSX_OUT="$OUT_XLSX"
+export REGEN_REPO_ROOT="$REPO_ROOT"
 
 # ── Run the pipeline ──────────────────────────────────────────────────────────
-# NOTE: This inline Python replicates the exact logic from src/anki_vocab_export.py
-# but accepts file-based input and writes to fixed output paths.
-# Do NOT edit the system_prompt or column mappings here without also updating
-# the source script and notebooks to keep behaviour in sync.
+# NOTE: Enrichment goes through the app's own src/vocab_export_core.get_vocabulary_data
+# (same prompt, model from OPENAI_MODEL via german_pipeline.llm); this runner only
+# adds file-based input and fixed output paths. Keep the column mappings below in
+# sync with the source script.
 micromamba run -n language_learning_env python - <<'PYEOF'
 import json
 import os
 import sys
 
 import pandas as pd
-from openai import OpenAI
+
+sys.path.insert(0, os.environ["REGEN_REPO_ROOT"])
+from german_pipeline import llm  # noqa: E402
+from src.vocab_export_core import get_vocabulary_data  # noqa: E402
 
 # ── Paths from environment ────────────────────────────────────────────────────
 input_file = os.environ["REGEN_INPUT_FILE"]
@@ -114,34 +118,10 @@ with open(input_file, encoding="utf-8") as fh:
 phrases = [line.strip() for line in raw_text.splitlines() if line.strip()]
 print(f"Loaded {len(phrases)} phrase(s) from {os.path.basename(input_file)}")
 
-# ── System prompt (kept identical to src/anki_vocab_export.py) ───────────────
-system_prompt = """
-You are an expert German language tutor and data processor. The user will provide a list of German phrases or words.
-Your task is to process each item and return a single JSON object. The JSON object should contain one key, "vocabulary", which is a list of objects.
-Each object in the list must contain the following five keys: "deutsch", "deutsch_mit_artikel", "englisch", "afrikaans", and "hinweise".
-
-- `deutsch`: The original German phrase.
-- `deutsch_mit_artikel`: If the phrase contains a noun that needs an article, add it (e.g., "Kürbis" -> "der Kürbis"). For full sentences or non-nouns, this can be the same as the "deutsch" field.
-- `englisch`: The English translation.
-- `afrikaans`: The Afrikaans translation.
-- `hinweise`: The part of speech (Wortart), gender (Genus) for nouns, and any other helpful notes.
-
-Do not include any other text, explanations, or markdown formatting outside of the final JSON object.
-"""
-
-# ── Call the OpenAI API (mirrors get_vocabulary_data() in the source script) ──
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-print("Calling GPT-4o API…")
+# ── Enrich via the app's own code path (model from OPENAI_MODEL) ─────────────
+print(f"Calling {llm.model_for()} via get_vocabulary_data()…")
 try:
-    response = client.chat.completions.create(
-        model="gpt-4o",
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user",   "content": "\n".join(phrases)},
-        ],
-        response_format={"type": "json_object"},
-    )
-    vocabulary_list = json.loads(response.choices[0].message.content)["vocabulary"]
+    vocabulary_list = get_vocabulary_data(phrases)
     print(f"✅ Received {len(vocabulary_list)} item(s) from API.")
 except Exception as exc:
     print(f"❌ API call failed: {exc}", file=sys.stderr)
@@ -196,7 +176,7 @@ if [[ "$VERIFY_MODE" == true ]]; then
   echo "── XLSX structural check ─────────────────────────────────────────────"
   export REGEN_NEW_XLSX="$OUT_XLSX"
   export REGEN_GOLD_XLSX="$GOLDEN_XLSX"
-  micromamba run -n language_learning_env python - <<'PYEOF2'
+  micromamba run -n language_learning_env python - <<'PYEOF2' || VERIFY_FAILED=true
 import os, sys
 import pandas as pd
 
@@ -230,11 +210,11 @@ if new_deutsch != gold_deutsch:
         print(f"     {line}")
     sys.exit(1)
 print("  ✅ All 'Deutsch' source values match the golden baseline.")
-PYEOF2 || VERIFY_FAILED=true
+PYEOF2
 
   echo ""
   echo "── TSV content preview (informational, not a pass/fail check) ────────"
-  echo "  NOTE: GPT-4o is non-deterministic; translations will differ across"
+  echo "  NOTE: LLM output is non-deterministic; translations will differ across"
   echo "  runs. The diff below is shown for human review only."
   echo ""
   diff "$OUT_TSV" "$GOLDEN_TSV" \

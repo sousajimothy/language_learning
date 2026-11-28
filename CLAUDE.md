@@ -46,7 +46,7 @@ The main workflow is in [src/anki_vocab_export.py](src/anki_vocab_export.py) and
 **Pipeline:**
 1. User pastes raw German words/phrases into `raw_text`
 2. `clean_text()` splits into a list, stripping blank lines
-3. `get_vocabulary_data()` calls GPT-4o with a structured JSON prompt, returning 5 fields per phrase: `deutsch`, `deutsch_mit_artikel`, `englisch`, `afrikaans`, `hinweise`
+3. `get_vocabulary_data()` calls the configured OpenAI model (`OPENAI_MODEL`, via `german_pipeline/llm.py`) with a structured JSON prompt, returning 5 fields per phrase: `deutsch`, `deutsch_mit_artikel`, `englisch`, `afrikaans`, `hinweise`
 4. Result is saved to a timestamped `.xlsx` (full data) and `.tsv` (Anki import)
 5. **Caching**: if the `.xlsx` for the current session already exists, the API call is skipped and data is loaded from disk instead
 

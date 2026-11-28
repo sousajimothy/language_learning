@@ -542,6 +542,28 @@ def init(
     typer.echo(f"   Tables : {', '.join(tables)}")
 
 
+@app.command("llm-check")
+def llm_check() -> None:
+    """Check that the OpenAI key and configured models work (one tiny request each)."""
+    from german_pipeline import llm
+
+    all_ok = True
+    checked: set[str] = set()
+    for purpose in ("default", "agent", "fast"):
+        model = llm.model_for(purpose)
+        if model in checked:
+            continue
+        checked.add(model)
+        res = llm.check_connection(purpose)
+        mark = "✅" if res["ok"] else "❌"
+        typer.echo(f"{mark} {purpose:<7} {model}: {res['message']}")
+        all_ok &= res["ok"]
+        if res["kind"] in ("auth", "config", "quota", "network"):
+            break  # same problem for every model; no point repeating it
+    if not all_ok:
+        raise typer.Exit(code=1)
+
+
 @app.command("import-table")
 def import_table(
     path: Path = typer.Option(

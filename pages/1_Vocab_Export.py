@@ -1,5 +1,5 @@
 """
-pages/1_Vocab_Export.py — Paste German words → GPT-4o enrichment → download.
+pages/1_Vocab_Export.py — Paste German words → GPT enrichment → download.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ if str(_ROOT) not in sys.path:
 
 from src.vocab_export_core import clean_text, get_vocabulary_data
 from ui_utils import get_db_path, open_db
-from german_pipeline import ingest_export
+from german_pipeline import ingest_export, llm
 
 
 # ── Shared DB import helper ───────────────────────────────────────────────────
@@ -211,13 +211,13 @@ st.markdown("""
 st.markdown("## 📝 Vocab Export")
 st.markdown(
     '<p style="color:color-mix(in srgb, var(--text-color) 45%, transparent);margin-top:-0.4rem;font-size:0.9rem;">'
-    "Paste raw German words or phrases — GPT-4o enriches each one and generates "
+    "Paste raw German words or phrases — GPT enriches each one and generates "
     "Anki-ready flashcard exports."
     "</p>",
     unsafe_allow_html=True,
 )
 
-# ── What GPT-4o generates ────────────────────────────────────────────────────
+# ── What GPT generates ────────────────────────────────────────────────────
 st.markdown(
     '<div class="field-row">'
     '<div class="field-chip"><span class="dot" style="background:#63B3ED"></span>Deutsch</div>'
@@ -254,7 +254,7 @@ st.markdown('<div style="height:0.4rem"></div>', unsafe_allow_html=True)
 ctrl_left, ctrl_right = st.columns([3, 2])
 
 process_clicked = ctrl_left.button(
-    "✨  Enrich with GPT-4o",
+    "✨  Enrich with GPT",
     disabled=not raw_text.strip(),
     type="primary",
     use_container_width=True,
@@ -284,11 +284,14 @@ if process_clicked and raw_text.strip():
         from_cache = False
         phrases = clean_text(raw_text)
 
-        with st.spinner(f"Calling GPT-4o for {len(phrases)} phrase(s)…"):
+        with st.spinner(f"Calling {llm.model_for()} for {len(phrases)} phrase(s)…"):
             try:
                 vocab_list = get_vocabulary_data(phrases)
+            except llm.LLMError as e:
+                st.error(str(e))
+                st.stop()
             except Exception as e:
-                st.error(f"API error: {e}")
+                st.error(f"Unexpected error: {e}")
                 st.stop()
 
         df = pd.DataFrame(vocab_list)
@@ -514,7 +517,7 @@ if "export_df" in st.session_state:
         _tab_stops = _sp.paragraph_format.tab_stops
         _tab_stops.add_tab_stop(_usable_w, alignment=WD_ALIGN_PARAGRAPH.RIGHT)
         _sr_left = _sp.add_run(
-            f"{len(df)} item{'s' if len(df) != 1 else ''} enriched by GPT-4o"
+            f"{len(df)} item{'s' if len(df) != 1 else ''} enriched by GPT"
         )
         _sr_left.font.size = Pt(9.5)
         _sr_left.font.color.rgb = _DS_CLR
@@ -580,7 +583,7 @@ if "export_df" in st.session_state:
         _cols = list(df.columns)
         _md_parts = [
             "# German Vocabulary Export\n",
-            f"_{len(df)} item{'s' if len(df) != 1 else ''} enriched by GPT-4o_\n",
+            f"_{len(df)} item{'s' if len(df) != 1 else ''} enriched by GPT_\n",
             "",
             "| " + " | ".join(_md_cell(c) for c in _cols) + " |",
             "| " + " | ".join("---" for _ in _cols) + " |",
@@ -595,7 +598,7 @@ if "export_df" in st.session_state:
 
         # PDF — polished landscape table via fpdf2
         # Uses bundled DejaVu Sans (assets/fonts/) — cross-platform, open license,
-        # full Unicode coverage for German, Afrikaans, and arbitrary GPT-4o output.
+        # full Unicode coverage for German, Afrikaans, and arbitrary GPT output.
         from fpdf import FPDF
 
         _FONTS_DIR    = Path(__file__).resolve().parent.parent / "assets" / "fonts"
@@ -699,7 +702,7 @@ if "export_df" in st.session_state:
         _pdf.cell(
             0, 6,
             f"{len(df)} item{'s' if len(df) != 1 else ''} enriched by "
-            f"GPT-4o  \u00b7  Exported {_export_date}",
+            f"GPT  \u00b7  Exported {_export_date}",
             new_x="LMARGIN", new_y="NEXT",
         )
         _pdf.set_text_color(*_PT)

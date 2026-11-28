@@ -20,7 +20,6 @@ Everything except the default LLM caller is pure and unit-tested.
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
 from collections import Counter
@@ -211,20 +210,14 @@ Output JSON only.
 CompleteFn = Callable[[str, str], str]
 
 
-def openai_complete(system: str, user: str, model: str = "gpt-4o") -> str:
-    """Default LLM caller (OpenAI JSON mode). Needs OPENAI_API_KEY."""
-    from dotenv import load_dotenv
-    from openai import OpenAI
+def openai_complete(system: str, user: str) -> str:
+    """Default LLM caller: JSON mode on the configured model (OPENAI_MODEL).
 
-    load_dotenv()
-    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-    resp = client.chat.completions.create(
-        model=model,
-        temperature=0,
-        response_format={"type": "json_object"},
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-    )
-    return resp.choices[0].message.content or "{}"
+    Raises ``llm.LLMError`` with a readable message on key / model / network problems.
+    """
+    from german_pipeline import llm
+
+    return llm.complete(system, user, json_mode=True, reasoning_effort="low") or "{}"
 
 
 def format_triage_input(lines: list[ChatLine], offset: int = 0) -> str:
@@ -238,10 +231,12 @@ def parse_triage_response(raw: str, lines: list[ChatLine], offset: int = 0) -> l
     Lines the model skipped or garbled are kept as unclassified phrases with
     ``learn=False`` so the user still sees them in the review step.
     """
+    from german_pipeline.llm import parse_json  # tolerates ```json fences / stray prose
+
     try:
-        data = json.loads(raw)
+        data = parse_json(raw)
         entries = data.get("items", []) if isinstance(data, dict) else data
-    except (json.JSONDecodeError, AttributeError, TypeError):
+    except (json.JSONDecodeError, ValueError, AttributeError, TypeError):
         entries = []
     by_id: dict[int, dict] = {}
     for e in entries if isinstance(entries, list) else []:

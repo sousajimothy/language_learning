@@ -297,7 +297,7 @@ def home_page() -> None:
     )
 
     pages = [
-        ("📝", "Vocab Export",  "Paste German words → GPT-4o enrichment → Anki TSV download.",        "pages/1_Vocab_Export.py"),
+        ("📝", "Vocab Export",  "Paste German words → GPT enrichment → Anki TSV download.",        "pages/1_Vocab_Export.py"),
         ("📥", "Import",        "Upload a vocab file and add it to the practice database.",            "pages/2_Import.py"),
         ("🎓", "Practice",      "Interactive drill sessions — translate, articles, cloze, MCQ.",       "pages/3_Practice.py"),
         ("📊", "Stats",         "Accuracy trends, performance heatmaps, and vocabulary analytics.",    "pages/4_Stats.py"),
