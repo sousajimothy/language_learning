@@ -34,7 +34,10 @@ output/               # Generated exports (gitignored in practice)
   *.xlsx              # Full vocabulary tables (timestamped, used as API cache)
   add/                # Manually curated TSV files by card type
   anki_decks/         # Pre-downloaded .apkg deck files
+word_trees/           # Wortbäume: standalone static web app (verb prefix trees + spaced repetition)
 ```
+
+`word_trees/` has no build step and no dependencies (plain HTML/CSS/JS). All content is in `word_trees/data.js`; run `node word_trees/validate.js` after editing it. See `word_trees/README.md`.
 
 ## Core Workflow
 
