@@ -28,6 +28,8 @@ output/study_pack_*.tsv
 output/study_pack_*.csv
 output/german.db
 output/backups/
+# Pi data folder (docker compose, issue #68): german.db + snapshots
+data/
 
 # Large pre-downloaded Anki deck files
 output/anki_decks/*.apkg

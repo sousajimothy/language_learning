@@ -1,0 +1,49 @@
+# German practice stack on the Raspberry Pi (epic #67).  See docs/PI_HOSTING.md.
+#
+#   docker compose up -d --build     # build and start
+#   docker compose ps                # state + health
+#   docker compose logs -f api       # logs
+#   docker compose down              # stop (the DB stays in the data folder)
+#
+# Settings come from the environment or from a `.env` file next to this
+# file (never committed).  All of them have defaults:
+#   LL_DATA_DIR   folder holding german.db          (default ../language_learning-data,
+#                 next to the checkout, so `git clean` never touches it)
+#   LL_API_PORT   localhost port of the API          (default 8010)
+#   LL_UID/LL_GID owner of the data folder           (default 1000)
+#   LL_TZ         the learner's time zone            (default Africa/Johannesburg)
+#   GIT_COMMIT    commit shown by /health            (set by the deploy command)
+#
+# Ports are bound to 127.0.0.1 only: nothing listens on the LAN or the
+# Tailscale interface.  The app is published with `tailscale serve`
+# (HTTPS, tailnet only), never Funnel.
+name: german-practice
+
+services:
+  api:
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    image: german-practice-api:latest
+    restart: unless-stopped
+    user: "${LL_UID:-1000}:${LL_GID:-1000}"
+    environment:
+      GERMAN_PIPELINE_DB: /data/german.db
+      TZ: ${LL_TZ:-Africa/Johannesburg}
+    volumes:
+      - ${LL_DATA_DIR:-../language_learning-data}:/data
+    ports:
+      - "127.0.0.1:${LL_API_PORT:-8010}:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

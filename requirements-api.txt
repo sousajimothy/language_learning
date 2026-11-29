@@ -1,0 +1,12 @@
+# Runtime dependencies of the practice API + phone app in Docker (issue #68).
+# Pinned to the versions tested in language_learning_env, so image builds
+# on the Pi are repeatable.  The engine itself (german_pipeline/) needs only
+# the standard library.
+fastapi==0.165.0
+starlette==1.10.0
+pydantic==2.12.5
+pydantic-core==2.41.5
+uvicorn==0.55.0
+anyio==4.12.1
+h11==0.16.0
+click==8.3.1
