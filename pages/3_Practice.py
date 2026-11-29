@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import random
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import drills, latency, storage
+from german_pipeline import drills, latency, srs, storage
 from german_pipeline import grade as grade_module
 from ui_utils import (
     MODE_ALLOWED_TYPES,
@@ -284,6 +283,14 @@ if not Path(db_path).exists():
     st.error("Database not found. Open ⚙️ Database settings in the sidebar and click **Initialize DB**.")
     st.stop()
 
+# Make sure the review schedule exists (creates review_state and seeds it
+# from past attempts on first run; a no-op afterwards).
+_con = open_db(db_path)
+try:
+    storage.init_db(_con)
+finally:
+    _con.close()
+
 # ---------------------------------------------------------------------------
 # Phase router
 # ---------------------------------------------------------------------------
@@ -520,28 +527,23 @@ elif phase == "question":
                 drill_type, gold_answer, user_answer
             )
 
-        ts   = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         item = st.session_state["practice_current_item"]
+        con = open_db(db_path)
         try:
-            con = open_db(db_path)
-            con.execute(
-                "INSERT INTO attempts "
-                "(vocab_id, drill_type, prompt, user_answer, is_correct, "
-                " error_tags, latency_ms, ts) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    item["id"], drill_type, prompt, user_answer,
-                    int(is_correct), error_tags, latency_ms, ts,
-                ),
+            # Logs the attempt and moves the item's Leitner box (srs.py).
+            # latency_ms is passed on to srs.interval_days, the hook for
+            # TODO(srs-latency).
+            review = storage.record_attempt(
+                con,
+                vocab_id=item["id"], drill_type=drill_type, prompt=prompt,
+                user_answer=user_answer, is_correct=is_correct,
+                error_tags=error_tags, latency_ms=latency_ms,
             )
-            con.commit()
         finally:
             con.close()
 
         if is_correct:
             st.session_state["practice_n_correct"] += 1
-            # TODO(srs-latency): when SRS intervals exist, modulate them here:
-            # fast (<3s) -> full interval, slow (>=8s) -> 0.8x.
             if latency_ms > 0:
                 st.session_state.setdefault("practice_correct_latencies", []).append(latency_ms)
 
@@ -565,6 +567,9 @@ elif phase == "question":
             "drill_type":  drill_type,
             "choices":     choices,
             "correct_idx": correct_idx,
+            "srs_box":     review.box,
+            "srs_due":     review.due_date,
+            "was_due":     item.get("due", False),
         }
         st.session_state["practice_phase"] = "answer"
         st.rerun()
@@ -644,12 +649,21 @@ elif phase == "answer":
         badge_html = (f'<span class="latency-badge latency-{tier}" title="{tip}">'
                       f'{latency.badge(res["latency_ms"])}</span>')
 
+    review_html = ""
+    if res.get("srs_due") is not None:
+        review_html = (
+            f'<div class="result-detail">'
+            f'{"Due review · " if res.get("was_due") else ""}'
+            f'{srs.next_review_label(res["srs_box"], res["srs_due"])}</div>'
+        )
+
     st.markdown(
         f'<div class="result-card" style="background:{bg};border:1px solid {border};">'
         f'<div class="result-icon">{icon}</div>'
         f'<div class="result-label" style="color:{label_color};">{label}{badge_html}</div>'
         f'<div class="result-answer" style="color:var(--text-color);">{gold_html}</div>'
         f'{your_html}'
+        f'{review_html}'
         f'</div>',
         unsafe_allow_html=True,
     )
