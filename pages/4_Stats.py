@@ -11,7 +11,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import storage
+from german_pipeline import srs, storage
 from ui_utils import (
     build_plotly_layout, cutoff_iso, fmt_rate, fmt_ts,
     get_db_path, get_plotly_colors, list_sources, open_db,
@@ -216,6 +216,78 @@ st.markdown(
     f'text-align:right;">Last practice: {fmt_ts(stats["last_seen"])}</div>',
     unsafe_allow_html=True,
 )
+
+# ---------------------------------------------------------------------------
+# Review schedule — due counts, 7-day forecast, box distribution (issue #31)
+# ---------------------------------------------------------------------------
+
+st.markdown('<div class="section-lbl">Review Schedule</div>', unsafe_allow_html=True)
+
+con = open_db(db_path)
+try:
+    schedule = storage.query_review_schedule(
+        con, days=7,
+        source=source, source_prefix=source_prefix, default_pipeline_only=pipeline_only,
+    )
+finally:
+    con.close()
+
+if schedule is None:
+    st.info("No review schedule yet — open Practice once to set it up.")
+else:
+    k1, k2, k3, k4 = st.columns(4)
+    _card(k1, schedule["due_today"], "Due today",
+          f'{schedule["overdue"]} overdue' if schedule["overdue"] else "on schedule")
+    _card(k2, schedule["new"],      "New",      "never practised")
+    _card(k3, schedule["learning"], "Learning", f"boxes 0–{srs.KNOWN_BOX - 1}")
+    _card(k4, schedule["known"],    "Known",    f"box {srs.KNOWN_BOX}+ (survived 7 days)")
+
+    col_fc, col_box = st.columns(2, gap="large")
+
+    with col_fc:
+        fc_labels = ["Today" if i == 0 else d.strftime("%a %d")
+                     for i, (d, _) in enumerate(schedule["forecast"])]
+        fc_counts = [n for _, n in schedule["forecast"]]
+        fig_fc = go.Figure(go.Bar(
+            x=fc_labels, y=fc_counts,
+            marker=dict(color=[C_AMBER] + [C_BLUE] * (len(fc_counts) - 1), line=dict(width=0)),
+            text=fc_counts, textposition="outside",
+            hovertemplate="<b>%{x}</b><br>%{y} reviews due<extra></extra>",
+        ))
+        fig_fc.update_layout(**build_plotly_layout(_c,
+            title=dict(text="Next 7 days", font=dict(size=13)),
+            xaxis=dict(title=""),
+            yaxis=dict(title="Reviews due", rangemode="tozero"),
+            height=280,
+            showlegend=False,
+        ))
+        st.plotly_chart(fig_fc, width="stretch", theme=None)
+        st.caption(
+            "Today includes overdue items. "
+            + (f'{schedule["later"]} more due after that.' if schedule["later"] else "")
+        )
+
+    with col_box:
+        box_labels = ["New"] + [str(b) for b in schedule["boxes"]]
+        box_counts = [schedule["new"]] + list(schedule["boxes"].values())
+        box_colors = (["rgba(120,120,130,0.55)"]
+                      + [C_GREEN if b >= srs.KNOWN_BOX else C_BLUE for b in schedule["boxes"]])
+        fig_box = go.Figure(go.Bar(
+            x=box_labels, y=box_counts,
+            marker=dict(color=box_colors, line=dict(width=0)),
+            text=box_counts, textposition="outside",
+            hovertemplate="<b>%{x}</b><br>%{y} items<extra></extra>",
+        ))
+        fig_box.update_layout(**build_plotly_layout(_c,
+            title=dict(text="Box distribution", font=dict(size=13)),
+            xaxis=dict(title="Box", type="category"),
+            yaxis=dict(title="Items", rangemode="tozero"),
+            height=280,
+            showlegend=False,
+        ))
+        st.plotly_chart(fig_box, width="stretch", theme=None)
+        st.caption(f'New {schedule["new"]} · Learning {schedule["learning"]} '
+                   f'(blue) · Known {schedule["known"]} (green)')
 
 # ---------------------------------------------------------------------------
 # Chart 1 — Daily accuracy trend

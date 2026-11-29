@@ -711,6 +711,79 @@ def query_most_missed_alltime(
     return [dict(row) for row in rows]
 
 
+def query_review_schedule(
+    con: sqlite3.Connection,
+    *,
+    today: Optional[date] = None,
+    days: int = 7,
+    source: Optional[str] = None,
+    source_prefix: Optional[str] = None,
+    default_pipeline_only: bool = False,
+) -> Optional[dict]:
+    """Review-schedule summary from ``review_state`` (issue #31).
+
+    Counts items matching the source filter (default: all sources):
+
+    * ``total``     — vocab items
+    * ``new``       — items without a ``review_state`` row (never answered)
+    * ``due_today`` — scheduled items with ``due_date <= today`` (overdue included)
+    * ``overdue``   — scheduled items with ``due_date < today``
+    * ``learning``  — scheduled items below ``srs.KNOWN_BOX``
+    * ``known``     — scheduled items at ``srs.KNOWN_BOX`` or above
+    * ``boxes``     — ``{box: count}`` for every box ``0..srs.MAX_BOX``
+    * ``forecast``  — ``[(date, count), ...]`` for *today* and the next
+      ``days - 1`` days: reviews falling due that day; the first entry is
+      ``due_today`` (overdue items are due today)
+    * ``later``     — items due after the forecast window
+    * ``today``     — the schedule day used
+
+    Returns ``None`` when the DB has no ``review_state`` table yet (opening
+    Practice runs ``init_db``, which creates it).
+    """
+    if not con.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_state'"
+    ).fetchone():
+        return None
+    today = today or srs.today()
+    frag, params, _ = _build_source_filter(source, source_prefix, default_pipeline_only)
+    rows = con.execute(
+        "SELECT r.box, r.due_date FROM vocab_items v "
+        f"LEFT JOIN review_state r ON r.vocab_id = v.id WHERE {frag}",
+        params,
+    ).fetchall()
+
+    today_iso = today.isoformat()
+    window = [today + timedelta(days=i) for i in range(max(days, 1))]
+    per_day = {d.isoformat(): 0 for d in window}
+    boxes = {b: 0 for b in range(srs.MAX_BOX + 1)}
+    new = due_today = overdue = later = 0
+    for box, due in rows:
+        if box is None:
+            new += 1
+            continue
+        boxes[box] = boxes.get(box, 0) + 1
+        if due <= today_iso:
+            due_today += 1
+            overdue += due < today_iso
+        elif due in per_day:
+            per_day[due] += 1
+        else:
+            later += 1
+    per_day[today_iso] = due_today
+    return {
+        "today": today,
+        "total": len(rows),
+        "new": new,
+        "due_today": due_today,
+        "overdue": overdue,
+        "learning": sum(n for b, n in boxes.items() if b < srs.KNOWN_BOX),
+        "known": sum(n for b, n in boxes.items() if b >= srs.KNOWN_BOX),
+        "boxes": boxes,
+        "forecast": [(d, per_day[d.isoformat()]) for d in window],
+        "later": later,
+    }
+
+
 def fetch_vocab_by_ids(
     con: sqlite3.Connection,
     ids: list[int],

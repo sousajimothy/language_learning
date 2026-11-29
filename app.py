@@ -224,18 +224,20 @@ def home_page() -> None:
     attempt_count = "—"
     accuracy_str  = "—"
     last_str      = "—"
+    schedule      = None
     db_ok = False
 
     if db_exists:
         try:
             con = storage.connect(db_path)
-            vocab_count   = con.execute("SELECT COUNT(*) FROM vocab_items").fetchone()[0]
-            attempt_count = con.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
-            acc_row       = con.execute(
-                "SELECT AVG(CASE WHEN correct THEN 1.0 ELSE 0.0 END) FROM attempts"
-            ).fetchone()[0]
-            last_ts       = con.execute("SELECT MAX(ts) FROM attempts").fetchone()[0]
-            con.close()
+            try:
+                vocab_count   = con.execute("SELECT COUNT(*) FROM vocab_items").fetchone()[0]
+                attempt_count = con.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+                acc_row       = con.execute("SELECT AVG(is_correct) FROM attempts").fetchone()[0]
+                last_ts       = con.execute("SELECT MAX(ts) FROM attempts").fetchone()[0]
+                schedule      = storage.query_review_schedule(con)   # all sources
+            finally:
+                con.close()
             accuracy_str = f"{acc_row * 100:.0f}%" if acc_row is not None else "—"
             last_str     = last_ts[:10] if last_ts else "never"
             db_ok = True
@@ -258,6 +260,17 @@ def home_page() -> None:
     _stat_card(s2, attempt_count, "Attempts",     "drills answered")
     _stat_card(s3, accuracy_str,  "Accuracy",     "all time")
     _stat_card(s4, last_str,      "Last Practice","")
+
+    # ── Review schedule (issue #31) ───────────────────────────────────────
+    if schedule is not None:
+        st.markdown('<div class="section-lbl">Today’s reviews · all sources</div>',
+                    unsafe_allow_html=True)
+        next_week = sum(n for _, n in schedule["forecast"][1:])
+        r1, r2, r3 = st.columns(3)
+        _stat_card(r1, schedule["due_today"], "Due today",
+                   f'{schedule["overdue"]} overdue' if schedule["overdue"] else "on schedule")
+        _stat_card(r2, schedule["new"], "New available", "never practised")
+        _stat_card(r3, next_week, "Due next 6 days", "see Stats for the forecast")
 
     # ── Workflow stepper ──────────────────────────────────────────────────
     st.markdown(
