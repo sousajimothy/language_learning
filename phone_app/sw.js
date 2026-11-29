@@ -1,0 +1,49 @@
+/* Service worker for the phone app shell (issue #33).
+ *
+ * Only the app's own files under /app/ are cached: network first (so a
+ * change on the PC shows up straight away), the cache when offline.  API
+ * calls (/queue, /answers) are never cached; answers must reach the DB.
+ * Bump VERSION when the list of shell files changes.
+ */
+const VERSION = 'v1';
+const CACHE = `phone-shell-${VERSION}`;
+const SHELL = [
+  './', 'index.html', 'app.js', 'styles.css', 'manifest.json',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
+  'icons/apple-touch-icon.png',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('phone-shell-') && k !== CACHE)
+        .map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  const scope = new URL(self.registration.scope);
+  if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;  // API, fonts
+
+  event.respondWith(
+    fetch(req)
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req, { ignoreSearch: true })
+        .then((hit) => hit || (req.mode === 'navigate' ? caches.match('./') : undefined))
+        .then((hit) => hit || Response.error())),
+  );
+});

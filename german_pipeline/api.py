@@ -16,7 +16,13 @@ Endpoints (JSON):
   ``extra=true`` gives optional "keep going" items (ready and weak items,
   ``storage.select_practice_items``).  Answers are not included.
 * ``POST /answers`` — grade one answer, save it to ``attempts`` and update
-  the review schedule (``grade.grade`` + ``storage.record_attempt``).
+  the review schedule (``grade.grade`` + ``storage.record_attempt``).  The
+  reply has a feedback ``note`` for typos and umlaut/ß slips
+  (``grade.feedback_note``) and an example sentence for the item.
+* ``GET  /app/``    — the phone web app (PWA, issue #33): static files from
+  ``phone_app/`` (app shell, manifest, service worker).  ``/`` redirects
+  there.  All learning logic stays in the engine; the app only shows the
+  queue and posts answers.
 
 The API is stateless: the right answer depends only on the item and the
 drill type (``drills.gold_answer``), so it is recomputed when an answer is
@@ -26,6 +32,8 @@ Run::
 
     uvicorn german_pipeline.api:app --port 8000
 
+and open http://localhost:8000/ (the phone app).
+
 The DB is ``$GERMAN_PIPELINE_DB`` or ``output/german.db`` (relative to the
 working directory, like the app and the CLI).  It is migrated with
 ``storage.init_db`` on startup, as the Practice page does.
@@ -33,6 +41,7 @@ working directory, like the app and the CLI).  It is migrated with
 
 from __future__ import annotations
 
+import mimetypes
 import os
 import random
 import sqlite3
@@ -41,12 +50,22 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from german_pipeline import daily, drills, grade, srs, storage
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
+
+#: The phone web app (issue #33), served at ``/app/``.
+PHONE_APP_DIR = Path(__file__).resolve().parents[1] / "phone_app"
+
+# Static file types come from the OS on Windows (registry), where ``.js`` can
+# be ``text/plain``; browsers refuse to register a service worker served so.
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 Mode = Literal["mixed", "translate", "articles", "cloze", "mcq"]
 DrillType = Literal["en_to_de", "article", "cloze", "mcq_en_to_de", "mcq_article"]
@@ -111,13 +130,20 @@ class AnswerIn(BaseModel):
     latency_ms: Optional[int] = Field(None, ge=0)
 
 
+class Example(BaseModel):
+    de: str
+    en: str = ""
+
+
 class AnswerOut(BaseModel):
     vocab_id: int
     drill_type: DrillType
     correct: bool
     expected: str
-    error_tags: str
+    error_tags: str = Field(description="'' or e.g. 'typo', 'umlaut', 'near_miss', 'article', 'mcq'.")
+    note: Optional[str] = Field(None, description="One line on a typo or umlaut/ß slip (grade.feedback_note).")
     similarity: Optional[float] = None
+    example: Optional[Example] = Field(None, description="Example sentence for the item, if any.")
     review: ReviewInfo
 
 
@@ -242,9 +268,18 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         return AnswerOut(
             vocab_id=body.vocab_id, drill_type=body.drill_type, correct=correct,
             expected=gold, error_tags=tags, similarity=similarity,
+            note=grade.feedback_note(correct, tags, gold),
+            example=_example(con, item, body.drill_type),
             review=ReviewInfo(box=state.box, due_date=state.due_date.isoformat(),
                               label=srs.next_review_label(state.box, state.due_date)),
         )
+
+    if PHONE_APP_DIR.is_dir():
+        @app.get("/", include_in_schema=False)
+        def root() -> RedirectResponse:
+            return RedirectResponse("/app/")
+
+        app.mount("/app", StaticFiles(directory=PHONE_APP_DIR, html=True), name="phone_app")
 
     return app
 
@@ -256,6 +291,18 @@ def _load_item(con: sqlite3.Connection, vocab_id: int) -> Optional[dict]:
     item = rows[0]
     item["examples"] = storage.fetch_cloze_examples(con, [vocab_id]).get(vocab_id, [])
     return item
+
+
+def _example(con: sqlite3.Connection, item: dict, drill_type: str) -> Optional[Example]:
+    """A stored example sentence, else the item itself when it is a sentence
+    a cloze drill was built from."""
+    ex = storage.fetch_example(con, item["id"])
+    if ex:
+        return Example(**ex)
+    de = (item.get("de") or "").strip()
+    if drill_type == "cloze" and " " in de:
+        return Example(de=de, en=(item.get("en") or "").strip())
+    return None
 
 
 #: ``uvicorn german_pipeline.api:app`` — the DB is opened on startup, not on import.

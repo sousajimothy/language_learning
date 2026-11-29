@@ -277,3 +277,91 @@ def test_gold_answer_none_when_not_applicable():
     assert drills.gold_answer(verb, "cloze") is None
     with pytest.raises(ValueError):
         drills.gold_answer(verb, "bogus")
+
+
+# ---------------------------------------------------------------------------
+# Feedback for the phone app (issue #33)
+# ---------------------------------------------------------------------------
+
+def test_answer_has_example_sentence(client):
+    out = client.post("/answers", json={"vocab_id": 20, "drill_type": "en_to_de",
+                                        "prompt": "Translate to German: to get up",
+                                        "answer": "aufstehen"}).json()
+    assert out["example"] == {"de": "Am Wochenende stehe ich erst um zehn Uhr auf.",
+                              "en": "At the weekend I get up at ten."}
+    assert out["note"] is None
+    # No stored example and not a sentence: no example.
+    out = client.post("/answers", json={"vocab_id": 1, "drill_type": "en_to_de",
+                                        "prompt": "Translate to German: dog", "answer": "der Hund"}).json()
+    assert out["example"] is None
+
+
+def test_typo_is_accepted_with_a_note(client, db):
+    out = client.post("/answers", json={"vocab_id": 7, "drill_type": "en_to_de",
+                                        "prompt": "Translate to German: table",
+                                        "answer": "der Tissch"}).json()
+    assert out["correct"] is True and out["error_tags"] == "typo"
+    assert out["note"] == "Accepted with a small typo. Spelling: der Tisch"
+    assert out["review"]["box"] == 1
+    assert _rows(db, "SELECT is_correct, error_tags FROM attempts") == [(1, "typo")]
+
+
+def test_umlaut_mistakes_are_flagged(client):
+    base = {"vocab_id": 5, "drill_type": "en_to_de", "prompt": "Translate to German: door"}
+    out = client.post("/answers", json={**base, "answer": "die Tur"}).json()
+    assert out["correct"] is False and out["error_tags"] == "umlaut"
+    assert out["note"] == "Watch the umlauts and ß: die Tür"
+    out = client.post("/answers", json={**base, "answer": "die Tuer"}).json()
+    assert out["correct"] is True and out["error_tags"] == "umlaut" and out["note"].startswith("Accepted")
+
+
+def test_fetch_example_prefers_cloze_examples(db):
+    con = storage.connect(db)
+    try:
+        storage.insert_example(con, vocab_id=1, de_sentence="Der Hund schläft.", en_sentence="")
+        storage.insert_example(con, vocab_id=1, de_sentence="Ich sehe den Hund.",
+                               en_sentence="I see the dog.", cloze="den Hund")
+        con.commit()
+        assert storage.fetch_example(con, 1) == {"de": "Ich sehe den Hund.", "en": "I see the dog."}
+        assert storage.fetch_example(con, 2) is None
+    finally:
+        con.close()
+
+
+# ---------------------------------------------------------------------------
+# Phone app shell (issue #33)
+# ---------------------------------------------------------------------------
+
+def test_root_redirects_to_the_phone_app(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == "/app/"
+    r = client.get("/app/")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert '<link rel="manifest" href="manifest.json">' in r.text
+
+
+def test_manifest_is_installable(client):
+    r = client.get("/app/manifest.json")
+    assert r.status_code == 200
+    m = r.json()
+    assert m["display"] == "standalone" and m["start_url"] == "/app/" and m["scope"] == "/app/"
+    assert m["name"] and m["short_name"]
+    sizes = {i["sizes"] for i in m["icons"] if "any" in i.get("purpose", "any")}
+    assert {"192x192", "512x512"} <= sizes
+    assert any(i.get("purpose") == "maskable" for i in m["icons"])
+    for icon in m["icons"]:
+        res = client.get("/app/" + icon["src"])
+        assert res.status_code == 200 and res.headers["content-type"] == "image/png"
+
+
+def test_service_worker_and_shell_files_are_served(client):
+    sw = client.get("/app/sw.js")
+    assert sw.status_code == 200
+    assert sw.headers["content-type"].split(";")[0] in ("application/javascript", "text/javascript")
+    # Every file the service worker pre-caches exists (a missing one breaks install).
+    import re
+    shell = re.search(r"const SHELL = \[(.*?)\];", sw.text, re.S).group(1)
+    for path in re.findall(r"'([^']+)'", shell):
+        assert client.get("/app/" + path.lstrip("./")).status_code == 200, path
+    assert client.get("/app/app.js").status_code == 200
+    assert client.get("/app/styles.css").headers["content-type"].startswith("text/css")

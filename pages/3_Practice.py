@@ -14,6 +14,7 @@ practice ("keep going") is optional and uses the session options below it.
 
 from __future__ import annotations
 
+from html import escape as html_escape
 import random
 import time
 from pathlib import Path
@@ -784,6 +785,10 @@ elif phase == "answer":
         f'<div class="result-detail">You answered: {res["user_answer"]}</div>'
         if not res["is_correct"] else ""
     )
+    # Typo / umlaut-ß note (grade.feedback_note, shared with the API).
+    note = grade_module.feedback_note(res["is_correct"], res["error_tags"], res["gold_answer"])
+    if note:
+        your_html += f'<div class="result-detail">✏️ {html_escape(note)}</div>'
 
     # Response time, on correct answers only (fast = automatic recall)
     badge_html = ""

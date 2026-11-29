@@ -1489,6 +1489,11 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
             typer.echo(f"  ❌ Expected: {gold_answer}\n")
             hot_streak = 0
 
+        # Typo / umlaut-ß note (grade.feedback_note, shared with the API).
+        note = grade_module.feedback_note(is_correct, error_tags, gold_answer)
+        if note:
+            typer.echo(f"  ✏️  {note}\n")
+
         # ── Log attempt + update the review schedule (srs.py) ─────────
         # Committed per answer.  latency_ms goes on to
         # srs.interval_days, the hook for TODO(srs-latency).

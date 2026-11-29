@@ -941,6 +941,30 @@ def fetch_cloze_examples(
     return out
 
 
+def fetch_example(con: sqlite3.Connection, vocab_id: int) -> Optional[dict]:
+    """First example sentence of *vocab_id* as ``{"de", "en"}``, or ``None``.
+
+    Shown as feedback after an answer (phone app, issue #33).  Examples with
+    a cloze target come first, so a cloze drill shows the sentence it was
+    built from.
+    """
+    try:
+        row = con.execute(
+            "SELECT de_sentence, en_sentence FROM examples "
+            "WHERE vocab_id = ? AND de_sentence IS NOT NULL AND de_sentence <> '' "
+            "ORDER BY (cloze IS NULL OR cloze = ''), id LIMIT 1",
+            (vocab_id,),
+        ).fetchone()
+    except sqlite3.OperationalError:          # pre-v2 DB: no cloze column yet
+        row = con.execute(
+            "SELECT de_sentence, en_sentence FROM examples "
+            "WHERE vocab_id = ? AND de_sentence IS NOT NULL AND de_sentence <> '' "
+            "ORDER BY id LIMIT 1",
+            (vocab_id,),
+        ).fetchone()
+    return {"de": row[0], "en": row[1] or ""} if row else None
+
+
 def select_practice_items(
     con: sqlite3.Connection,
     n: int,
