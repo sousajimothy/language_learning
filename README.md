@@ -99,12 +99,13 @@ Run it from the repo root (the DB is `output/german.db` there) or point it at an
 
 | Endpoint | What it does |
 |---|---|
-| `GET /queue` | Today's queue: items due for review first (most overdue first), then new and weak ones, each with a drill (`drill_type`, `prompt`, `choices` for multiple choice). The answers are not included. Options: `n` (default 20), `mode` (`mixed`, `translate`, `articles`, `cloze`, `mcq`), `source` or `source_prefix` (default: all sources), `seed`. |
+| `GET /queue` | Today's plan: at most the daily review goal (default 20, most at-risk first, a short warm-up of easy items after a break of 4+ days), then new items up to the daily cap (default 10, none on the first day back), each with a drill (`drill_type`, `prompt`, `choices` for multiple choice). The answers are not included. `plan` says how far along today is (`done_today`, `remaining`, `done_for_today`, `welcome_back`, `waiting`). When today's plan is done, `items` is empty; `extra=true` gives optional "keep going" items (ready and weak ones). Options: `n` (default: the whole plan; 20 with `extra`), `mode` (`mixed`, `translate`, `articles`, `cloze`, `mcq`), `extra`, `source` or `source_prefix` (default: all sources), `seed`. The goal and cap are set under "Daily goal" on the Practice page (`german_pipeline/daily.py`). |
 | `POST /answers` | Grade one answer, save it to `attempts` and update the item's review box and due date. Body: `vocab_id`, `drill_type`, `prompt` (as received), `answer` (typed text, or the chosen option for multiple choice), optional `latency_ms`. Returns `correct`, `expected`, `error_tags` and the new `review` (`box`, `due_date`, `label`). |
 | `GET /health` | DB path and schema version. |
 
 ```bash
-curl "http://127.0.0.1:8000/queue?n=5&source=word_trees"
+curl "http://127.0.0.1:8000/queue"
+curl "http://127.0.0.1:8000/queue?extra=true&n=5&source=word_trees"
 curl -X POST http://127.0.0.1:8000/answers -H "Content-Type: application/json" \
      -d '{"vocab_id": 801, "drill_type": "cloze", "prompt": "…", "answer": "stehe auf"}'
 ```

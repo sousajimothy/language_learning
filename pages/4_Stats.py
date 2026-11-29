@@ -11,7 +11,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import srs, storage
+from german_pipeline import daily, srs, storage
 from ui_utils import (
     build_plotly_layout, cutoff_iso, fmt_rate, fmt_ts,
     get_db_path, get_plotly_colors, list_sources, open_db,
@@ -218,7 +218,7 @@ st.markdown(
 )
 
 # ---------------------------------------------------------------------------
-# Review schedule — due counts, 7-day forecast, box distribution (issue #31)
+# Review schedule — today's plan, 7-day forecast, box distribution (#31, #59)
 # ---------------------------------------------------------------------------
 
 st.markdown('<div class="section-lbl">Review Schedule</div>', unsafe_allow_html=True)
@@ -229,6 +229,9 @@ try:
         con, days=7,
         source=source, source_prefix=source_prefix, default_pipeline_only=pipeline_only,
     )
+    # The daily goal is for the whole day, across sources (same as Home,
+    # Practice and the API); boxes below follow the selected source.
+    plan = daily.today_plan(con, days=7) if schedule is not None else None
 finally:
     con.close()
 
@@ -236,36 +239,44 @@ if schedule is None:
     st.info("No review schedule yet — open Practice once to set it up.")
 else:
     k1, k2, k3, k4 = st.columns(4)
-    _card(k1, schedule["due_today"], "Due today",
-          f'{schedule["overdue"]} overdue' if schedule["overdue"] else "on schedule")
-    _card(k2, schedule["new"],      "New",      "never practised")
+    if plan.done_for_today:
+        plan_sub = "done for today 🎉"
+    else:
+        plan_sub = f"{plan.reviews_left} to review · {plan.new_left} new left"
+    _card(k1, plan.planned_today, "Today’s plan · all", plan_sub)
+    _card(k2, plan.done_today,    "Done today",   f"of {plan.planned_today} planned")
     _card(k3, schedule["learning"], "Learning", f"boxes 0–{srs.KNOWN_BOX - 1}")
     _card(k4, schedule["known"],    "Known",    f"box {srs.KNOWN_BOX}+ (survived 7 days)")
 
     col_fc, col_box = st.columns(2, gap="large")
 
     with col_fc:
+        # Smoothed by the daily goal: the load if today's plan is done each
+        # day, not one spike of everything that is ready (#59).
         fc_labels = ["Today" if i == 0 else d.strftime("%a %d")
-                     for i, (d, _) in enumerate(schedule["forecast"])]
-        fc_counts = [n for _, n in schedule["forecast"]]
+                     for i, (d, _) in enumerate(plan.forecast)]
+        fc_counts = [n for _, n in plan.forecast]
         fig_fc = go.Figure(go.Bar(
             x=fc_labels, y=fc_counts,
             marker=dict(color=[C_AMBER] + [C_BLUE] * (len(fc_counts) - 1), line=dict(width=0)),
             text=fc_counts, textposition="outside",
-            hovertemplate="<b>%{x}</b><br>%{y} reviews due<extra></extra>",
+            hovertemplate="<b>%{x}</b><br>%{y} reviews planned<extra></extra>",
         ))
         fig_fc.update_layout(**build_plotly_layout(_c,
-            title=dict(text="Next 7 days", font=dict(size=13)),
+            title=dict(text=f"Next 7 days · {plan.goal} reviews a day", font=dict(size=13)),
             xaxis=dict(title=""),
-            yaxis=dict(title="Reviews due", rangemode="tozero"),
+            yaxis=dict(title="Reviews", rangemode="tozero"),
             height=280,
             showlegend=False,
         ))
         st.plotly_chart(fig_fc, width="stretch", theme=None)
-        st.caption(
-            "Today includes overdue items. "
-            + (f'{schedule["later"]} more due after that.' if schedule["later"] else "")
-        )
+        caption = "All sources. Today: reviews still in today’s plan. "
+        if plan.waiting:
+            caption += (f"{plan.waiting} more ready to review, spread over the coming days "
+                        "(most at-risk first). ")
+        if plan.later:
+            caption += f"{plan.later} more after this week."
+        st.caption(caption)
 
     with col_box:
         box_labels = ["New"] + [str(b) for b in schedule["boxes"]]

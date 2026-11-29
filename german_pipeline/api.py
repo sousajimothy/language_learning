@@ -6,10 +6,13 @@ Small local HTTP API over the practice engine (issue #32).
 Endpoints (JSON):
 
 * ``GET  /health``  — DB path and schema version.
-* ``GET  /queue``   — today's practice queue: due items first, then new and
-  weak ones, each with a ready-to-show drill (same selection and drill code
-  as the Streamlit Practice page: ``storage.select_practice_items`` +
-  ``drills.pick_drill_with_pool``).  Answers are not included.
+* ``GET  /queue``   — today's plan (issue #59): at most the daily goal of
+  reviews, most at-risk first, plus new items up to the daily cap, each with
+  a ready-to-show drill.  Same plan and drill code as the Streamlit Practice
+  page (``daily.today_plan`` + ``drills.pick_plan_drill``).  When today's
+  plan is done, ``plan.done_for_today`` is true and ``items`` is empty;
+  ``extra=true`` gives optional "keep going" items (ready and weak items,
+  ``storage.select_practice_items``).  Answers are not included.
 * ``POST /answers`` — grade one answer, save it to ``attempts`` and update
   the review schedule (``grade.grade`` + ``storage.record_attempt``).
 
@@ -38,7 +41,7 @@ from typing import Literal, Optional
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from german_pipeline import drills, grade, srs, storage
+from german_pipeline import daily, drills, grade, srs, storage
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -68,10 +71,31 @@ class QueueItem(BaseModel):
     source: Optional[str] = None
 
 
+class PlanInfo(BaseModel):
+    """Today's plan (issue #59): a doable amount per day, never the backlog."""
+    date: str
+    goal: int = Field(description="Daily review goal.")
+    new_cap: int = Field(description="New items allowed today (0 on a welcome-back day).")
+    reviews_done: int
+    new_done: int
+    reviews_left: int
+    new_left: int
+    done_today: int
+    planned_today: int = Field(description="done_today + remaining.")
+    remaining: int
+    done_for_today: bool
+    waiting: int = Field(description="Ready to review beyond today's plan; spread over the next days.")
+    welcome_back: bool = Field(description="First day back after a break; starts with a warm-up.")
+    gap_days: Optional[int] = Field(None, description="Days since the last answer before today.")
+    warm_up: int = Field(description="Easy items at the start of the queue (welcome back).")
+
+
 class Queue(BaseModel):
     date: str
     count: int
     due_count: int
+    extra: bool = Field(description="True for 'keep going' items beyond today's plan.")
+    plan: PlanInfo
     items: list[QueueItem]
 
 
@@ -134,31 +158,28 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     @app.get("/queue", response_model=Queue)
     def queue(
-        n: int = Query(20, ge=1, le=200, description="Number of drills."),
+        n: Optional[int] = Query(None, ge=1, le=200,
+                                 description="Max drills. Default: all of today's plan; 20 with extra."),
         mode: Mode = Query("mixed", description="Drill types, as in the Practice page."),
+        extra: bool = Query(False, description="'Keep going': optional items beyond today's plan."),
         source: Optional[str] = Query(None, description="Exact source, e.g. 'word_trees'."),
         source_prefix: Optional[str] = Query(None, description="Source prefix, e.g. 'pipeline:'."),
         seed: Optional[int] = Query(None, description="Seed for a reproducible queue."),
         con: sqlite3.Connection = Depends(get_con),
     ) -> Queue:
-        """Due items first (most overdue first), then new and weak items.
+        """Today's plan: reviews up to the daily goal (most at-risk first,
+        a warm-up first after a break), then new items up to the daily cap.
 
         All sources by default; narrow with *source* or *source_prefix*.
         """
         if source is not None and source_prefix is not None:
             raise HTTPException(422, "Give at most one of 'source' and 'source_prefix'.")
+        plan = daily.today_plan(con, source=source, source_prefix=source_prefix)
         allowed = drills.MODE_ALLOWED_TYPES[mode]
-        fetch_n = n if allowed is None else n * 3   # some items fit no drill of the mode
-        items = storage.select_practice_items(
-            con, fetch_n, source=source, source_prefix=source_prefix,
-            default_pipeline_only=False, seed=seed,
-        )
         rng = random.Random(seed)
         out: list[QueueItem] = []
-        for item in items:
-            drill = drills.pick_drill_with_pool(item, items, rng, allowed)
-            if drill is None:
-                continue
+
+        def _add(item, pool, drill):
             drill_type, prompt, _gold, choices, _idx = drill
             state = srs.get_state(con, item["id"])
             out.append(QueueItem(
@@ -166,10 +187,28 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 choices=choices, due=item["due"], box=state.box if state else None,
                 source=item.get("source"),
             ))
-            if len(out) == n:
-                break
-        return Queue(date=srs.today().isoformat(), count=len(out),
-                     due_count=sum(i.due for i in out), items=out)
+
+        if extra:
+            limit = n or 20
+            fetch_n = limit if allowed is None else limit * 3   # some items fit no drill of the mode
+            items = storage.select_practice_items(
+                con, fetch_n, source=source, source_prefix=source_prefix,
+                default_pipeline_only=False, seed=seed,
+            )
+            for item in items:
+                drill = drills.pick_drill_with_pool(item, items, rng, allowed)
+                if drill is not None:
+                    _add(item, items, drill)
+                if len(out) == limit:
+                    break
+        else:
+            items = daily.plan_items(con, plan)
+            for item in items[:n] if n else items:
+                _add(item, items, drills.pick_plan_drill(item, items, rng, allowed))
+
+        return Queue(date=plan.today.isoformat(), count=len(out),
+                     due_count=sum(i.due for i in out), extra=extra,
+                     plan=PlanInfo(**plan.as_dict()), items=out)
 
     @app.post("/answers", response_model=AnswerOut)
     def answer(body: AnswerIn, con: sqlite3.Connection = Depends(get_con)) -> AnswerOut:

@@ -36,7 +36,7 @@ def home_page() -> None:
     from datetime import datetime, timezone
     from pathlib import Path
     from ui_utils import get_db_path
-    from german_pipeline import storage
+    from german_pipeline import daily, storage
 
     # ── CSS ──────────────────────────────────────────────────────────────────
     st.markdown("""
@@ -225,6 +225,7 @@ def home_page() -> None:
     accuracy_str  = "—"
     last_str      = "—"
     schedule      = None
+    plan          = None
     db_ok = False
 
     if db_exists:
@@ -236,6 +237,7 @@ def home_page() -> None:
                 acc_row       = con.execute("SELECT AVG(is_correct) FROM attempts").fetchone()[0]
                 last_ts       = con.execute("SELECT MAX(ts) FROM attempts").fetchone()[0]
                 schedule      = storage.query_review_schedule(con)   # all sources
+                plan          = daily.today_plan(con) if schedule is not None else None
             finally:
                 con.close()
             accuracy_str = f"{acc_row * 100:.0f}%" if acc_row is not None else "—"
@@ -261,16 +263,25 @@ def home_page() -> None:
     _stat_card(s3, accuracy_str,  "Accuracy",     "all time")
     _stat_card(s4, last_str,      "Last Practice","")
 
-    # ── Review schedule (issue #31) ───────────────────────────────────────
-    if schedule is not None:
-        st.markdown('<div class="section-lbl">Today’s reviews · all sources</div>',
+    # ── Today's plan (issues #31, #59) ────────────────────────────────────
+    # A doable amount per day, never the size of the backlog.
+    if plan is not None:
+        st.markdown('<div class="section-lbl">Today’s plan · all sources</div>',
                     unsafe_allow_html=True)
-        next_week = sum(n for _, n in schedule["forecast"][1:])
+        next_week = sum(n for _, n in plan.forecast[1:])
         r1, r2, r3 = st.columns(3)
-        _stat_card(r1, schedule["due_today"], "Due today",
-                   f'{schedule["overdue"]} overdue' if schedule["overdue"] else "on schedule")
-        _stat_card(r2, schedule["new"], "New available", "never practised")
-        _stat_card(r3, next_week, "Due next 6 days", "see Stats for the forecast")
+        if plan.done_for_today:
+            plan_sub = "done for today 🎉"
+        elif plan.welcome_back:
+            plan_sub = "welcome back · a gentle restart"
+        else:
+            plan_sub = f"{plan.reviews_left} to review · {plan.new_left} new"
+        _stat_card(r1, plan.planned_today,
+                   "Today’s plan", plan_sub)
+        _stat_card(r2, f"{plan.done_today} / {plan.planned_today}", "Done today",
+                   "keep going is optional" if plan.done_for_today else "")
+        _stat_card(r3, next_week, "Coming up this week",
+                   f"at {plan.goal} reviews a day · see Stats")
 
     # ── Workflow stepper ──────────────────────────────────────────────────
     st.markdown(

@@ -673,3 +673,20 @@ def pick_drill_with_pool(
     # ── mcq_article ───────────────────────────────────────────────────────
     mcq_prompt, choices, correct_idx = mcq_art_data  # type: ignore[misc]
     return "mcq_article", mcq_prompt, choices[correct_idx], choices, correct_idx
+
+
+def pick_plan_drill(
+    item: dict,
+    pool_items: list[dict],
+    rng: random.Random,
+    allowed_types: set[str] | None = None,
+) -> tuple[str, str, str, list[str] | None, int | None]:
+    """Drill for an item of today's plan (issue #59): never skips the item.
+
+    Uses the mode's drill types when one fits; otherwise falls back to any
+    drill type, so every planned item can be practised whatever the mode.
+    """
+    drill = pick_drill_with_pool(item, pool_items, rng, allowed_types)
+    if drill is None:
+        drill = pick_drill_with_pool(item, pool_items, rng, None)
+    return drill  # type: ignore[return-value]

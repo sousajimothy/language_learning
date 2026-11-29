@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from german_pipeline import api, drills, srs, storage
+from german_pipeline import api, daily, drills, srs, storage
 
 NOUNS = [("Hund", "der Hund", "dog"), ("Katze", "die Katze", "cat"), ("Haus", "das Haus", "house"),
          ("Baum", "der Baum", "tree"), ("Tür", "die Tür", "door"), ("Buch", "das Buch", "book"),
@@ -71,29 +71,77 @@ def test_health(client):
     assert r.json()["status"] == "ok" and r.json()["schema_version"] == storage.SCHEMA_VERSION
 
 
-def test_queue_puts_due_first_and_hides_answers(client):
-    r = client.get("/queue", params={"n": 20, "seed": 1})
+def test_queue_is_todays_plan_and_hides_answers(client):
+    r = client.get("/queue", params={"seed": 1})
     assert r.status_code == 200
     q = r.json()
-    assert q["date"] == srs.today().isoformat()
-    assert q["count"] == 11 and q["due_count"] == 1
+    assert q["date"] == srs.today().isoformat() and q["extra"] is False
+    # One review ready (item 3), then the 9 new items; item 5 is not due yet.
+    assert q["count"] == 10 and q["due_count"] == 1
     first = q["items"][0]
     assert first["vocab_id"] == 3 and first["due"] is True and first["box"] == 1
-    assert all(not it["due"] for it in q["items"][1:])
-    by_id = {it["vocab_id"]: it for it in q["items"]}
-    assert by_id[5]["box"] == 2 and by_id[1]["box"] is None
+    assert all(not it["due"] and it["box"] is None for it in q["items"][1:])
+    assert 5 not in {it["vocab_id"] for it in q["items"]}
+    plan = q["plan"]
+    assert plan["goal"] == 20 and plan["new_cap"] == 10
+    assert plan["reviews_left"] == 1 and plan["new_left"] == 9 and plan["remaining"] == 10
+    assert plan["done_for_today"] is False and plan["welcome_back"] is False
     for it in q["items"]:
         assert set(it) == {"vocab_id", "drill_type", "prompt", "choices", "due", "box", "source"}
 
 
 def test_queue_matches_the_engine_used_by_streamlit(client, db):
-    q = client.get("/queue", params={"n": 8, "seed": 7}).json()
+    q = client.get("/queue", params={"seed": 7}).json()
+    extra = client.get("/queue", params={"n": 8, "seed": 7, "extra": True}).json()
     con = storage.connect(db)
     try:
+        plan = daily.today_plan(con)
         items = storage.select_practice_items(con, 8, default_pipeline_only=False, seed=7)
     finally:
         con.close()
-    assert [it["vocab_id"] for it in q["items"]] == [it["id"] for it in items]
+    assert [it["vocab_id"] for it in q["items"]] == plan.item_ids
+    assert q["plan"] == {**plan.as_dict()}
+    assert extra["extra"] is True
+    assert [it["vocab_id"] for it in extra["items"]] == [it["id"] for it in items]
+
+
+def test_finishing_todays_plan_is_done_for_today_with_optional_extra(client):
+    q = client.get("/queue").json()
+    for it in q["items"]:
+        r = client.post("/answers", json={"vocab_id": it["vocab_id"], "drill_type": it["drill_type"],
+                                          "prompt": it["prompt"], "answer": "wrong"})
+        assert r.status_code == 200, r.text
+    done = client.get("/queue").json()
+    assert done["count"] == 0 and done["items"] == []
+    assert done["plan"]["done_for_today"] is True
+    assert done["plan"]["done_today"] == done["plan"]["planned_today"] == 10
+    more = client.get("/queue", params={"extra": True, "n": 5}).json()
+    assert more["count"] == 5 and more["extra"] is True
+
+
+def test_queue_after_a_long_break_is_capped_and_gentle(tmp_path):
+    path = tmp_path / "gap.db"
+    con = storage.connect(path)
+    storage.init_db(con)
+    today = srs.today()
+    long_ago = today - timedelta(days=250)
+    for i in range(1, 61):
+        con.execute("INSERT INTO vocab_items (id, de, de_mit_artikel, en, source) "
+                    "VALUES (?, ?, ?, ?, 'pipeline:t')", (i, f"Wort{i}", f"das Wort{i}", f"word {i}"))
+        if i <= 50:
+            srs.save_state(con, srs.ReviewState(vocab_id=i, box=i % 2, due_date=long_ago,
+                                                introduced_on=long_ago - timedelta(days=10),
+                                                last_reviewed=long_ago - timedelta(days=1)))
+    con.execute("INSERT INTO attempts (vocab_id, drill_type, prompt, is_correct, ts) "
+                "VALUES (1, 'en_to_de', 'p', 1, ?)", ((long_ago - timedelta(days=1)).isoformat() + "T12:00:00+00:00",))
+    con.commit()
+    con.close()
+    with TestClient(api.create_app(path)) as c:
+        q = c.get("/queue").json()
+    assert q["count"] == 20 and q["due_count"] == 20          # the goal, not 50
+    assert q["plan"]["welcome_back"] is True and q["plan"]["warm_up"] == daily.WARM_UP_SIZE
+    assert q["plan"]["new_left"] == 0 and q["plan"]["waiting"] == 30
+    assert [it["box"] for it in q["items"][:daily.WARM_UP_SIZE]] == [1] * daily.WARM_UP_SIZE
 
 
 def test_queue_filters(client):
@@ -101,6 +149,7 @@ def test_queue_filters(client):
     assert [(it["vocab_id"], it["drill_type"]) for it in q["items"]] == [(20, "cloze")]
     assert q["items"][0]["prompt"].startswith("Am Wochenende ____ ich erst um zehn Uhr ____.")
     q = client.get("/queue", params={"source_prefix": "pipeline:", "mode": "articles", "n": 3}).json()
+    assert q["plan"]["new_left"] == 9 - 1                       # item 20 is word_trees
     assert q["count"] == 3 and {it["drill_type"] for it in q["items"]} <= {"article", "mcq_article"}
     mcq = client.get("/queue", params={"mode": "mcq", "seed": 3}).json()["items"]
     assert mcq and all(len(it["choices"]) in (3, 4) for it in mcq)
