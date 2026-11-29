@@ -44,5 +44,6 @@ This only creates audio for text that has no clip yet. Clip names are based on t
 - `--prune` deletes clips no text uses any more.
 - `--recheck` re-verifies existing clips.
 - `--force` regenerates everything, e.g. after changing the voice.
+- `--redo <text>` re-records one text (repeatable). Use it when a clip sounds wrong, which speech recognition can miss: *erziehen* was read as "ere-ziehen" and still passed. If re-recording alone doesn't fix it, first add a pronunciation note for that text to `PRONUNCIATION_HINTS` in `german_pipeline/tts.py`.
 
 Model and voice come from `OPENAI_TTS_MODEL` (default `gpt-4o-mini-tts`) and `OPENAI_TTS_VOICE` (default `marin`) in `.env`.

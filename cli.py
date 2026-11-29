@@ -572,6 +572,7 @@ def word_tree_audio(
     recheck: bool = typer.Option(False, "--recheck", help="Verify existing files too; regenerate those that fail."),
     tries: int = typer.Option(4, "--tries", min=1, help="Attempts per clip until it is heard as the right German."),
     no_verify: bool = typer.Option(False, "--no-verify", help="Skip the speech-recognition check (cheaper)."),
+    redo: list[str] = typer.Option([], "--redo", help="Re-record this text (repeatable), e.g. --redo erziehen."),
 ) -> None:
     """Generate German audio for every word-tree verb and example sentence.
 
@@ -587,8 +588,11 @@ def word_tree_audio(
                + ("" if no_verify else f" · verified, up to {tries} tries"))
     try:
         report = tts.generate(texts, verify=None if no_verify else tts.openai_verify, tries=tries,
-                              force=force, recheck=recheck, prune=prune, dry_run=dry_run,
+                              force=force, recheck=recheck, redo=redo, prune=prune, dry_run=dry_run,
                               on_progress=None if dry_run else typer.echo)
+    except ValueError as e:
+        typer.echo(f"❌ {e}", err=True)
+        raise typer.Exit(code=1)
     except llm.LLMError as e:
         typer.echo(f"❌ {e}", err=True)
         raise typer.Exit(code=1)

@@ -28,7 +28,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 from german_pipeline import llm
 
@@ -59,6 +59,21 @@ INSTRUCTIONS = {
 # Verification: a clip passes when speech recognition hears the right German.
 WORD_PASS = 1.0
 SENTENCE_PASS = 0.9
+
+# Extra guidance for texts a listener found mispronounced. Speech recognition
+# can't catch these (it still hears the right word), so they come from ears.
+# Re-record after adding one: `python cli.py word-tree-audio --redo <text>`.
+PRONUNCIATION_HINTS = {
+    "erziehen": (
+        "Aussprache: [ɛɐ̯ˈtsiːən]. Die Vorsilbe „er“ ist kurz und unbetont und geht direkt in „ziehen“ "
+        "über, ohne zusätzlichen Vokal dazwischen: nicht „ere-ziehen“. Betonung auf „zie“."
+    ),
+}
+
+
+def instructions_for(text: str, kind: str) -> str:
+    hint = PRONUNCIATION_HINTS.get(text)
+    return INSTRUCTIONS[kind] + (" " + hint if hint else "")
 
 
 def tts_model() -> str:
@@ -128,7 +143,7 @@ def openai_synthesize(text: str, kind: str) -> bytes:
             model=model,
             voice=tts_voice(),
             input=text,
-            instructions=INSTRUCTIONS[kind],
+            instructions=instructions_for(text, kind),
             response_format="mp3",
         )
         return resp.content
@@ -217,6 +232,7 @@ def generate(
     tries: int = 1,
     force: bool = False,
     recheck: bool = False,
+    redo: Iterable[str] = (),
     prune: bool = False,
     dry_run: bool = False,
     workers: int = 4,
@@ -224,7 +240,8 @@ def generate(
 ) -> AudioReport:
     """Create missing audio files for *texts* and rewrite the manifest.
 
-    Only texts without a file are synthesised (all of them with ``force``).
+    Only texts without a file are synthesised (all of them with ``force``,
+    plus the texts in *redo*, e.g. ones a listener found mispronounced).
     With *verify*, each new clip is transcribed back and regenerated up to
     *tries* times until it passes; the best attempt is kept, and clips that
     never pass are reported in ``unverified`` for a human to listen to.
@@ -236,7 +253,11 @@ def generate(
     audio_dir.mkdir(parents=True, exist_ok=True)
     wanted = {text: audio_name(text) for text in texts}
     exists = {t for t, name in wanted.items() if (audio_dir / name).exists()}
-    todo = [t for t in wanted if force or recheck or t not in exists]
+    redo = set(redo)
+    unknown = redo - set(texts)
+    if unknown:
+        raise ValueError(f"Not in the word trees: {', '.join(sorted(unknown))}")
+    todo = [t for t in wanted if force or recheck or t not in exists or t in redo]
 
     created: list[str] = []
     failed: dict[str, str] = {}
@@ -249,7 +270,7 @@ def generate(
             kind, path = texts[text], audio_dir / wanted[text]
             try:
                 best: tuple[float, bytes, str] | None = None
-                if recheck and not force and text in exists and verify:
+                if recheck and not force and text not in redo and text in exists and verify:
                     data = path.read_bytes()
                     score, heard = verify(text, kind, data)
                     if passes(kind, score):

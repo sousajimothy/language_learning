@@ -163,6 +163,22 @@ def test_recheck_keeps_passing_files_and_redoes_failing_ones(tmp_path):
     assert rep.skipped == 1 and rep.created == ["bekommen"] and not rep.unverified
 
 
+def test_redo_rerecords_only_named_texts(tmp_path):
+    texts = tts.speakable_texts(TREES)
+    tts.generate(texts, audio_dir=tmp_path, synthesize=Synth())
+    synth = Synth()
+    rep = tts.generate(texts, audio_dir=tmp_path, synthesize=synth, redo=["umziehen"])
+    assert synth.calls == [("umziehen", "word")] and rep.created == ["umziehen"]
+    with pytest.raises(ValueError):
+        tts.generate(texts, audio_dir=tmp_path, synthesize=synth, redo=["gibtsnicht"])
+
+
+def test_pronunciation_hint_is_added_only_for_its_text(monkeypatch):
+    monkeypatch.setitem(tts.PRONUNCIATION_HINTS, "erziehen", "HINT")
+    assert tts.instructions_for("erziehen", "word") == tts.INSTRUCTIONS["word"] + " HINT"
+    assert tts.instructions_for("ziehen", "word") == tts.INSTRUCTIONS["word"]
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
 def test_load_trees_reads_real_data_js():
     trees = tts.load_trees()
