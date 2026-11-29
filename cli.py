@@ -16,6 +16,8 @@ Usage:
                                    [--alltime-scope {filtered,global}] [--out-dir DIR]
     python cli.py generate-examples [--db PATH] [--max-per-item N] [--limit N]
                                    [--source LABEL] [--source-prefix PREFIX] [--dry-run]
+    python cli.py enrich-vocab      [--db PATH] [--dry-run | --preview N] [--limit N]
+                                   [--batch-size N] [--price-in USD] [--price-out USD] [--no-backup]
 
 Source-label convention
 -----------------------
@@ -1900,6 +1902,186 @@ def generate_examples(
             f"   Already existed        : {n_already_exist}\n"
             f"   Sentence-like skipped  : {n_sentence_items}\n"
         )
+
+
+def _open_readonly(db: Path):
+    """Read-only connection (dry runs must not migrate or write anything)."""
+    import sqlite3
+    return sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
+
+
+def _backup_db(db: Path, label: str) -> Path:
+    """Copy *db* to ``<db dir>/backups/<stem>_<timestamp>_<label>.db`` (SQLite
+    backup API, safe while the DB is open elsewhere) and return the path."""
+    import sqlite3
+    dest_dir = db.parent / "backups"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    dest = dest_dir / f"{db.stem}_{stamp}_{label}.db"
+    src = sqlite3.connect(str(db))
+    out = sqlite3.connect(str(dest))
+    try:
+        src.backup(out)
+    finally:
+        out.close()
+        src.close()
+    return dest
+
+
+def _print_proposals(items: list[dict], result) -> None:
+    """Print an enrich.BatchResult next to the items it is about."""
+    by_id = {p.vocab_id: p for p in result.proposals}
+    for it in items:
+        head = f"[ID {it['id']:>3}] {_trunc(it.get('de_mit_artikel') or it.get('de'), 45)}  —  {_trunc(it.get('en'), 35)}"
+        typer.echo(head)
+        p = by_id.get(it["id"])
+        if p is None:
+            typer.echo(f"    ✗ rejected: {result.rejected.get(it['id'], 'no proposal')}")
+            continue
+        old_wt = it.get("word_type") or "—"
+        plural = f"   plural: {p.plural}" if p.plural else ""
+        typer.echo(f"    word_type: {old_wt} → {p.word_type}{plural}")
+        for ex in p.examples:
+            marked = ex.de.replace(ex.cloze, f"[{ex.cloze}]", 1) if ex.cloze in ex.de else ex.de
+            typer.echo(f"    + {marked}")
+            if ex.en:
+                typer.echo(f"      ({ex.en})")
+        for d in p.dropped:
+            typer.echo(f"    - dropped example {d}")
+
+
+@app.command("enrich-vocab")
+def enrich_vocab(
+    db: Path = typer.Option(_DEFAULT_DB, "--db", help="Path to the SQLite database file.",
+                            show_default=True),
+    dry_run: bool = typer.Option(
+        False, "--dry-run",
+        help="Count pending items and estimate the cost. No API calls, read-only."),
+    preview: Optional[int] = typer.Option(
+        None, "--preview", min=1,
+        help="Ask the model about the first N pending items and print the proposed "
+             "changes. Costs a little API credit; read-only, nothing is written."),
+    limit: Optional[int] = typer.Option(
+        None, "--limit", min=1, help="Process at most this many pending items."),
+    batch_size: int = typer.Option(
+        20, "--batch-size", min=1, max=50, help="Items per API request.", show_default=True),
+    price_in: Optional[float] = typer.Option(
+        None, "--price-in", help="USD per 1M input tokens (default: known price for the model)."),
+    price_out: Optional[float] = typer.Option(
+        None, "--price-out", help="USD per 1M output tokens (default: known price for the model)."),
+    no_backup: bool = typer.Option(
+        False, "--no-backup", help="Skip the automatic DB backup before writing."),
+) -> None:
+    """Fill word_type, plural (nouns) and example sentences for existing vocab (#39).
+
+    Batched and resumable: each batch is committed on its own and an item is
+    done once it has been enriched, so re-running continues where it
+    stopped.  Existing word_type / plural values are never overwritten.
+    Start with --dry-run, then --preview 10, then a real run.
+    """
+    from german_pipeline import enrich, llm
+
+    if dry_run and preview:
+        typer.echo("❌ --dry-run and --preview are mutually exclusive.", err=True)
+        raise typer.Exit(code=1)
+    if not db.exists():
+        typer.echo(f"❌ DB not found: {db}  (run `python cli.py init` first)", err=True)
+        raise typer.Exit(code=1)
+
+    def _cost_line(est: dict) -> str:
+        if est["cost_usd"] is None:
+            return ("   Estimated cost     : unknown price for this model — "
+                    "pass --price-in / --price-out (USD per 1M tokens)")
+        return (f"   Estimated cost     : ~${est['cost_usd']:.4f}  "
+                f"(at ${est['price_in']}/1M in, ${est['price_out']}/1M out; check current pricing)")
+
+    # ── Dry run / preview: read-only connection ───────────────────────────
+    if dry_run or preview:
+        con = _open_readonly(db)
+        try:
+            items = enrich.pending_items(con, limit=limit)
+        finally:
+            con.close()
+        est = enrich.estimate(items, batch_size, price_in=price_in, price_out=price_out)
+        if dry_run:
+            typer.echo(
+                f"\n🔍 enrich-vocab dry run (no API calls, nothing written)\n"
+                f"   Pending items      : {est['items']}\n"
+                f"   Batches            : {est['batches']} × up to {batch_size}\n"
+                f"   Model              : {est['model']}\n"
+                f"   Estimated tokens   : ~{est['input_tokens']:,} in, ~{est['output_tokens']:,} out\n"
+                + _cost_line(est) + "\n"
+            )
+            return
+
+        sample = items[:preview]
+        if not sample:
+            typer.echo("Nothing pending — every item is already enriched.")
+            return
+        typer.echo(f"\n🔎 Preview of {len(sample)} item(s) — nothing is written\n{'─' * 70}")
+        total_in = total_out = 0
+        for group in enrich.batches(sample, batch_size):
+            try:
+                result = enrich.request_batch(group)
+            except llm.LLMError as exc:
+                typer.echo(f"❌ {exc}", err=True)
+                raise typer.Exit(code=1)
+            total_in += result.input_tokens
+            total_out += result.output_tokens
+            _print_proposals(group, result)
+        typer.echo("─" * 70)
+        actual = enrich.cost_usd(total_in, total_out, price_in=price_in, price_out=price_out)
+        typer.echo(f"   Preview used       : {total_in:,} in / {total_out:,} out tokens"
+                   + (f" (~${actual:.4f})" if actual is not None else ""))
+        if est["items"] and total_in:
+            scale = est["items"] / len(sample)
+            full = enrich.cost_usd(int(total_in * scale), int(total_out * scale),
+                                   price_in=price_in, price_out=price_out)
+            if full is not None:
+                typer.echo(f"   All {est['items']} pending   : ~${full:.4f} at this rate")
+        return
+
+    # ── Real run ──────────────────────────────────────────────────────────
+    if not no_backup:
+        backup = _backup_db(db, "before-enrich")
+        typer.echo(f"💾 Backup: {backup}")
+
+    con = storage.connect(db)
+    try:
+        storage.init_db(con)   # schema v2 columns (plural, enriched_at, examples.cloze)
+        items = enrich.pending_items(con, limit=limit)
+        if not items:
+            typer.echo("Nothing pending — every item is already enriched.")
+            return
+        est = enrich.estimate(items, batch_size, price_in=price_in, price_out=price_out)
+        typer.echo(f"✏️  Enriching {len(items)} item(s) in {est['batches']} batch(es) "
+                   f"with {est['model']}…")
+        typer.echo(_cost_line(est))
+
+        def _progress(i: int, total: int, result) -> None:
+            typer.echo(f"   batch {i}/{total}: {len(result.proposals)} item(s) written"
+                       + (f", {len(result.rejected)} left pending" if result.rejected else ""))
+
+        summary = enrich.run(con, items, batch_size=batch_size, on_batch=_progress)
+    finally:
+        con.close()
+
+    spent = enrich.cost_usd(summary.input_tokens, summary.output_tokens,
+                            price_in=price_in, price_out=price_out)
+    typer.echo(
+        f"\n✅ enrich-vocab {'stopped' if summary.stopped else 'complete'}\n"
+        f"   Items enriched     : {summary.items_written}\n"
+        f"   Examples added     : {summary.examples_written}\n"
+        f"   Left pending       : {len(summary.rejected)} rejected, "
+        f"{len(summary.failed_batches)} failed batch(es) — re-run to retry\n"
+        f"   Tokens used        : {summary.input_tokens:,} in / {summary.output_tokens:,} out"
+        + (f" (~${spent:.4f})" if spent is not None else "")
+    )
+    for f in summary.failed_batches:
+        typer.echo(f"   ⚠️  {f}")
+    if summary.stopped:
+        typer.echo(f"❌ Stopped: {summary.stopped}", err=True)
+        raise typer.Exit(code=1)
 
 
 def _notes_short(notes: Optional[str], max_len: int = 60) -> str:

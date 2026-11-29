@@ -125,7 +125,7 @@ def _answer(con, vocab_id, correct, on, ts="2026-11-01T10:00:00+00:00"):
 def test_init_db_creates_review_state_and_sets_version():
     con = _db()
     assert "review_state" in storage.list_tables(con)
-    assert storage.schema_version(con) == storage.SCHEMA_VERSION == 1
+    assert storage.schema_version(con) == storage.SCHEMA_VERSION
 
 
 def test_record_attempt_logs_and_schedules():
@@ -187,7 +187,7 @@ def test_migration_seeds_boxes_from_past_attempts(tmp_path):
     assert (s1.box, s1.due_date, s1.introduced_on, s1.seen) == (2, d17 + timedelta(days=3), d16, 2)
     assert (s2.box, s2.due_date, s2.lapses, s2.seen) == (0, d20, 1, 3)
     assert srs.get_state(con, 3) is None              # never practised: new
-    assert storage.schema_version(con) == 1
+    assert storage.schema_version(con) == storage.SCHEMA_VERSION
 
 
 def test_migration_runs_once_and_keeps_live_schedule(tmp_path):

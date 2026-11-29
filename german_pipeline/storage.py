@@ -70,7 +70,9 @@ CREATE TABLE IF NOT EXISTS vocab_items (
     word_type       TEXT,
     lemma           TEXT,
     created_at      TEXT,
-    source          TEXT
+    source          TEXT,
+    plural          TEXT,
+    enriched_at     TEXT
 );
 """
 
@@ -82,7 +84,8 @@ CREATE TABLE IF NOT EXISTS examples (
     en_sentence TEXT,
     af_sentence TEXT,
     difficulty  INTEGER,
-    style_tag   TEXT
+    style_tag   TEXT,
+    cloze       TEXT
 );
 """
 
@@ -197,7 +200,7 @@ _ALL_DDL = [
 
 #: Schema version stored in ``PRAGMA user_version``.  Bump it and add a step
 #: to ``_migrate`` when existing DBs need data changes, not just new tables.
-SCHEMA_VERSION: int = 1
+SCHEMA_VERSION: int = 2
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +244,22 @@ def _migrate(con: sqlite3.Connection) -> None:
         if con.execute("SELECT COUNT(*) FROM review_state").fetchone()[0] == 0:
             srs.seed_from_attempts(con)
         version = 1
+    if version < 2:
+        # v2 (#39): columns for the vocab backfill.  New DBs already have
+        # them from the CREATE TABLE statements above.
+        _add_column_if_missing(con, "vocab_items", "plural", "TEXT")
+        _add_column_if_missing(con, "vocab_items", "enriched_at", "TEXT")
+        _add_column_if_missing(con, "examples", "cloze", "TEXT")
+        version = 2
     con.execute(f"PRAGMA user_version = {int(version)}")
+
+
+def _add_column_if_missing(
+    con: sqlite3.Connection, table: str, column: str, decl: str
+) -> None:
+    cols = {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+    if column not in cols:
+        con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
 
 def record_attempt(
@@ -786,6 +804,7 @@ def insert_example(
     af_sentence: str = "",
     difficulty: int = 2,
     style_tag: str = "template",
+    cloze: Optional[str] = None,
 ) -> None:
     """Insert a single row into the ``examples`` table.
 
@@ -794,20 +813,50 @@ def insert_example(
 
     Blank *en_sentence* / *af_sentence* strings are stored as ``NULL``
     (preferred over empty string for optional fields).
+
+    *cloze* is the exact substring of *de_sentence* that the gap-fill drill
+    blanks (schema v2; only written when given, so template examples still
+    work on DBs that have not been migrated).
     """
+    cols = ["vocab_id", "de_sentence", "en_sentence", "af_sentence",
+            "difficulty", "style_tag"]
+    vals = [vocab_id, de_sentence, en_sentence or None, af_sentence or None,
+            difficulty, style_tag]
+    if cloze is not None:
+        cols.append("cloze")
+        vals.append(cloze)
     con.execute(
-        "INSERT INTO examples "
-        "(vocab_id, de_sentence, en_sentence, af_sentence, difficulty, style_tag) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (
-            vocab_id,
-            de_sentence,
-            en_sentence or None,
-            af_sentence or None,
-            difficulty,
-            style_tag,
-        ),
+        f"INSERT INTO examples ({', '.join(cols)}) "
+        f"VALUES ({', '.join('?' * len(cols))})",
+        vals,
     )
+
+
+def fetch_cloze_examples(
+    con: sqlite3.Connection, ids: list[int]
+) -> dict[int, list[dict]]:
+    """Return ``{vocab_id: [{"de", "en", "cloze"}, ...]}`` for gap-fill drills.
+
+    Only examples with a ``cloze`` target are returned, in insertion order.
+    Returns ``{}`` for an empty *ids* list or a DB without the v2 column.
+    """
+    if not ids:
+        return {}
+    placeholders = ", ".join("?" * len(ids))
+    try:
+        rows = con.execute(
+            "SELECT vocab_id, de_sentence, en_sentence, cloze FROM examples "
+            f"WHERE vocab_id IN ({placeholders}) "
+            "AND cloze IS NOT NULL AND cloze <> '' AND de_sentence IS NOT NULL "
+            "ORDER BY id",
+            list(ids),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}   # pre-v2 DB: no cloze column yet
+    out: dict[int, list[dict]] = {}
+    for vocab_id, de, en, cloze in rows:
+        out.setdefault(vocab_id, []).append({"de": de, "en": en, "cloze": cloze})
+    return out
 
 
 def select_practice_items(
@@ -884,8 +933,9 @@ def select_practice_items(
     -------
     list[dict]
         Each dict has keys: ``id``, ``de``, ``de_mit_artikel``, ``en``,
-        ``notes``, ``source``, ``due``.  At most *n* items; may be fewer if
-        the filtered table has fewer rows.
+        ``notes``, ``source``, ``due``, ``examples`` (cloze-ready example
+        sentences, see :func:`fetch_cloze_examples`).  At most *n* items;
+        may be fewer if the filtered table has fewer rows.
     """
     # ── Build WHERE clause ────────────────────────────────────────────────
     if source is not None and source_prefix is not None:
@@ -1044,8 +1094,15 @@ def select_practice_items(
         return (1, "", 0, -pri_map[i], last_map[i])
 
     items.sort(key=_key)
+    items = items[:n]
 
-    return items[:n]
+    # Example sentences with a cloze target let the gap-fill drill work on
+    # single words too (drills._make_cloze falls back to them).
+    examples = fetch_cloze_examples(con, [it["id"] for it in items])
+    for it in items:
+        it["examples"] = examples.get(it["id"], [])
+
+    return items
 
 
 # ---------------------------------------------------------------------------
