@@ -26,7 +26,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Generator
 
-from german_pipeline import llm, storage
+from german_pipeline import llm, storage, word_trees
 
 # The OpenAI client, model choice (OPENAI_AGENT_MODEL / OPENAI_MODEL) and error
 # messages live in german_pipeline.llm.
@@ -89,6 +89,12 @@ You have access to the user's vocabulary database through tool functions.
   multiple fields and returns a manageable candidate set.
 - Only use get_all_vocab_summary as a last resort for open-ended browsing \
   when no other tool fits. Prefer targeted searches.
+- For verb prefixes (e.g. "what does ent- do?", separable vs inseparable), \
+  families of verbs built on a root ("which verbs come from stellen?") or \
+  a prefixed verb's logic, call lookup_word_tree first and base the answer \
+  on the curated word trees: quote the prefix senses, the verbs and their \
+  "logic" mnemonics. If it returns found=false, say the word or prefix is \
+  not in the word trees, then answer from general knowledge.
 
 ## Formatting
 
@@ -298,6 +304,41 @@ TOOLS_SCHEMA: list[dict] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "lookup_word_tree",
+            "description": (
+                "Look up the curated German verb word trees (Wortbäume): a "
+                "root verb's tree of prefixed verbs (e.g. 'stellen'), what a "
+                "prefix means and every verb that uses it (e.g. 'ent' or "
+                "'ent-'), or one prefixed verb with its meaning, Perfekt, "
+                "separable/inseparable type, logic mnemonic and example "
+                "(e.g. 'verstehen'). Use for any question about verb "
+                "prefixes or verb families."
+            ),
+            "strict": True,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Root verb, prefix or prefixed verb",
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["auto", "root", "prefix", "word"],
+                        "description": (
+                            "What the query is; 'auto' tries root, then "
+                            "prefix, then word"
+                        ),
+                    },
+                },
+                "required": ["query", "kind"],
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 
@@ -490,6 +531,17 @@ def _tool_get_all_vocab_summary(
     return {"total_count": total, "items": [dict(r) for r in rows]}
 
 
+def _tool_lookup_word_tree(
+    con: sqlite3.Connection, query: str, kind: str = "auto"
+) -> dict:
+    """Root tree, prefix info or one prefixed verb from word_trees/data.js.
+
+    *con* is unused (the data is a file, not the DB); the dispatcher passes
+    it to every tool.
+    """
+    return word_trees.lookup(query, kind)
+
+
 # ---------------------------------------------------------------------------
 # Tool dispatcher
 # ---------------------------------------------------------------------------
@@ -502,6 +554,7 @@ _TOOL_DISPATCH: dict[str, callable] = {
     "get_practice_summary": _tool_get_practice_summary,
     "list_sources": _tool_list_sources,
     "get_all_vocab_summary": _tool_get_all_vocab_summary,
+    "lookup_word_tree": _tool_lookup_word_tree,
 }
 
 
