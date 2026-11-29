@@ -135,7 +135,7 @@ curl -X POST http://127.0.0.1:8000/answers -H "Content-Type: application/json" \
 
 ### Running on the Raspberry Pi (Docker)
 
-The API and the phone app also run as a Docker Compose stack on a Raspberry Pi (`Dockerfile`, `compose.yaml`), bound to `127.0.0.1:8010` with the DB in a mounted data folder. A nightly snapshot (SQLite online backup, integrity-checked, kept 14 days) is copied to a second Pi (`scripts/db_backup.py`, `deploy/pi/`). Setup, start/stop, logs, settings, backups and restore: [docs/PI_HOSTING.md](docs/PI_HOSTING.md).
+The API and the phone app also run as a Docker Compose stack on a Raspberry Pi (`Dockerfile`, `compose.yaml`), bound to `127.0.0.1:8010` with the DB in a mounted data folder. A nightly snapshot (SQLite online backup, integrity-checked, kept 14 days) is copied to a second Pi (`scripts/db_backup.py`, `deploy/pi/`). After a merge, `micromamba run -n language_learning_env python scripts/deploy_pi.py` updates the Pi to the latest `main` (fast-forward only, snapshot first, smoke-checked). Setup, updating, start/stop, logs, settings, backups and restore: [docs/PI_HOSTING.md](docs/PI_HOSTING.md).
 
 ### Phone app (PWA)
 
@@ -186,6 +186,7 @@ scripts/
   regen_golden.sh           # Regenerate or verify golden output files
   make_phone_icons.py       # Draw phone_app/icons/*.png
   db_backup.py              # Pi backups: snapshot, status, pull, restore
+  deploy_pi.py              # Update the Pi to the latest main from the PC
 tests/                      # Smoke tests and integration tests
 ui_utils.py                 # Shared Streamlit helpers (sidebar, DB, charts)
 ```
