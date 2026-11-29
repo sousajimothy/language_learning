@@ -87,6 +87,26 @@ There's also a **Check OpenAI connection** button in the sidebar (under 🔌 Ope
 
 ---
 
+## Practice from the terminal (CLI)
+
+`cli.py practice` follows the same daily plan as the Practice page and `GET /queue`: it asks the same items in the same order, and the answers count towards today's plan everywhere (Home, Practice, Stats, the API).
+
+```bash
+micromamba run -n language_learning_env python cli.py practice                     # today's plan
+micromamba run -n language_learning_env python cli.py practice --n 5               # just the next 5 items of it
+micromamba run -n language_learning_env python cli.py practice --source word_trees # today's plan for one source
+micromamba run -n language_learning_env python cli.py practice --extra             # keep going: 10 extra items
+```
+
+- **Today's plan** (default): reviews up to the daily goal, most at-risk first, with new words mixed in (one after every two reviews) up to the daily cap. New words are marked `✨ new word`. Before the first question it prints the plan (`Today’s plan: 12 to review · 8 new.`); after a break of 4+ days it starts with a short warm-up of words you know well and no new words. At the end it says `Done for today.` or how many items are left in today's plan.
+- When today's plan is done, `practice` says so and stops; `--extra` keeps going.
+- `--source` / `--source-prefix` narrow today's plan to one source (default: all sources), as `GET /queue` does. `--n` stops after N items (default: the rest of today's plan). `--mode` picks the preferred drill types; a planned item that fits none of them gets another drill type, so nothing in the plan is skipped. `--seed` makes the drills reproducible (same drills as `GET /queue?seed=…`).
+- `--extra` is optional practice beyond today's plan (the previous behaviour): ready and weak items, `--n` questions (default 10), from the latest pipeline source unless `--source` / `--source-prefix` is given. `quick`, `drill-articles`, `drill-cloze`, `drill-mcq` and `focus` run such extra sessions.
+- The daily goal and new-word cap are set under "Daily goal" on the Practice page.
+- Use `--db PATH` for another database.
+
+---
+
 ## Practice API (FastAPI)
 
 A small local API over the same practice engine as the Practice page: it picks items with the shared review schedule and saves answers to the same DB, so Streamlit, the CLI and the API all see the same progress.
@@ -99,7 +119,7 @@ Run it from the repo root (the DB is `output/german.db` there) or point it at an
 
 | Endpoint | What it does |
 |---|---|
-| `GET /queue` | Today's plan: at most the daily review goal (default 20, most at-risk first, a short warm-up of easy items after a break of 4+ days), with new items up to the daily cap (default 10, none on the first day back) mixed in after the warm-up: one new item after every two reviews. Same order as the Practice page. `box: null` marks a new item (never answered). Each item has a drill (`drill_type`, `prompt`, `choices` for multiple choice). The answers are not included. `plan` says how far along today is (`done_today`, `remaining`, `done_for_today`, `welcome_back`, `waiting`). When today's plan is done, `items` is empty; `extra=true` gives optional "keep going" items (ready and weak ones). Options: `n` (default: the whole plan; 20 with `extra`), `mode` (`mixed`, `translate`, `articles`, `cloze`, `mcq`), `extra`, `source` or `source_prefix` (default: all sources), `seed`. The goal and cap are set under "Daily goal" on the Practice page (`german_pipeline/daily.py`). |
+| `GET /queue` | Today's plan: at most the daily review goal (default 20, most at-risk first, a short warm-up of easy items after a break of 4+ days), with new items up to the daily cap (default 10, none on the first day back) mixed in after the warm-up: one new item after every two reviews. Same order as the Practice page and `cli.py practice`. `box: null` marks a new item (never answered). Each item has a drill (`drill_type`, `prompt`, `choices` for multiple choice). The answers are not included. `plan` says how far along today is (`done_today`, `remaining`, `done_for_today`, `welcome_back`, `waiting`). When today's plan is done, `items` is empty; `extra=true` gives optional "keep going" items (ready and weak ones). Options: `n` (default: the whole plan; 20 with `extra`), `mode` (`mixed`, `translate`, `articles`, `cloze`, `mcq`), `extra`, `source` or `source_prefix` (default: all sources), `seed`. The goal and cap are set under "Daily goal" on the Practice page (`german_pipeline/daily.py`). |
 | `POST /answers` | Grade one answer, save it to `attempts` and update the item's review box and due date. Body: `vocab_id`, `drill_type`, `prompt` (as received), `answer` (typed text, or the chosen option for multiple choice), optional `latency_ms`. Returns `correct`, `expected`, `error_tags` and the new `review` (`box`, `due_date`, `label`). |
 | `GET /health` | DB path and schema version. |
 
@@ -174,7 +194,7 @@ micromamba run -n language_learning_env python cli.py import-word-trees --dry-ru
 micromamba run -n language_learning_env python cli.py import-word-trees             # backs up the DB first
 ```
 
-Practise them by choosing `word_trees` (or *All sources*) as the vocabulary source, or `python cli.py practice --source word_trees`.
+Practise them by choosing `word_trees` (or *All sources*) as the vocabulary source, or `python cli.py practice --source word_trees` (today's plan for those verbs; add `--extra` to keep going).
 
 ---
 
