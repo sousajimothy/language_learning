@@ -135,7 +135,7 @@ curl -X POST http://127.0.0.1:8000/answers -H "Content-Type: application/json" \
 
 ### Running on the Raspberry Pi (Docker)
 
-The API and the phone app also run as a Docker Compose stack on a Raspberry Pi (`Dockerfile`, `compose.yaml`), bound to `127.0.0.1:8010` with the DB in a mounted data folder. Setup, start/stop, logs and settings: [docs/PI_HOSTING.md](docs/PI_HOSTING.md).
+The API and the phone app also run as a Docker Compose stack on a Raspberry Pi (`Dockerfile`, `compose.yaml`), bound to `127.0.0.1:8010` with the DB in a mounted data folder. A nightly snapshot (SQLite online backup, integrity-checked, kept 14 days) is copied to a second Pi (`scripts/db_backup.py`, `deploy/pi/`). Setup, start/stop, logs, settings, backups and restore: [docs/PI_HOSTING.md](docs/PI_HOSTING.md).
 
 ### Phone app (PWA)
 
@@ -170,6 +170,7 @@ german_pipeline/
 phone_app/                  # Phone PWA: daily session screen, manifest, service worker
 Dockerfile, compose.yaml    # API + phone app on the Raspberry Pi (docs/PI_HOSTING.md)
 requirements-api.txt        # Pinned runtime deps of the Docker image
+deploy/pi/                  # systemd units: nightly backup (primary Pi), pull (second Pi)
 src/
   anki_vocab_export.py      # Standalone script version of the pipeline
   vocab_export_core.py      # GPT enrichment core (used by pages)
@@ -184,6 +185,7 @@ output/
 scripts/
   regen_golden.sh           # Regenerate or verify golden output files
   make_phone_icons.py       # Draw phone_app/icons/*.png
+  db_backup.py              # Pi backups: snapshot, status, pull, restore
 tests/                      # Smoke tests and integration tests
 ui_utils.py                 # Shared Streamlit helpers (sidebar, DB, charts)
 ```

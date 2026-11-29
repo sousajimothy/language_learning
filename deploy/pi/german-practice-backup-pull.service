@@ -1,0 +1,31 @@
+# Second copy of the german.db snapshots (issue #69).  Install on the second
+# Pi (pi5-homelab-02); see docs/PI_HOSTING.md.  It pulls the primary's newest
+# snapshot over SSH with a key that the primary restricts to
+# `db_backup.py channel`.  PRIMARY (user@LAN address) lives in pull.env,
+# outside the repo.  Paths assume user jae.
+[Unit]
+Description=German practice: pull the newest german.db snapshot from the primary Pi
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=jae
+Group=jae
+EnvironmentFile=/home/jae/.config/german-backup/pull.env
+ExecStart=/usr/bin/python3 -B /home/jae/language_learning/scripts/db_backup.py pull --host ${PRIMARY} --key /home/jae/.ssh/german_backup_pull_ed25519 --known-hosts /home/jae/.config/german-backup/known_hosts
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/jae/language_learning-backups
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+StandardOutput=journal
+StandardError=journal

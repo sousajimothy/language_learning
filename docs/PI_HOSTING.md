@@ -85,3 +85,99 @@ ssh -N -L 8010:127.0.0.1:8010 pi5a
 - **Data:** the DB lives only in the data folder. Rebuilding or recreating the container keeps every answer.
 - **Hardening:** the container runs as the Pi user (not root), with a read-only root filesystem, no Linux capabilities and `no-new-privileges`. Logs are capped at 3 × 10 MB.
 - **Time zone:** the container uses `LL_TZ` so the day rolls over at local midnight, as it did on the PC.
+
+## Backups (nightly, with a second copy)
+
+`scripts/db_backup.py` (code in `german_pipeline/backup.py`, standard library only) runs with the Pi's own `python3`, outside Docker. It prints file names, sizes and results only, never vocab or answers.
+
+| What | Where |
+|---|---|
+| Snapshots on the primary | `pi5-homelab-01:~/language_learning-backups/` (0700, files 0600) |
+| Second copy | `pi5-homelab-02:~/language_learning-backups/` (0700, files 0600) |
+| Nightly snapshot | `german-practice-backup.timer` on -01, 03:00 SAST (+ up to 5 min), catches up after downtime |
+| Off-Pi copy | `german-practice-backup-pull.timer` on -02, hourly at :20 |
+| Retention | 14 days on both Pis; the newest snapshot is never removed |
+| Unit files | `deploy/pi/german-practice-backup*.{service,timer}` |
+
+**How a snapshot is made:** SQLite's online backup API (never a plain file copy of the live DB), safe while the phone is sending answers; the copy only contains committed answers. It is written to a `.partial` file, checked with `PRAGMA integrity_check`, flushed to disk and renamed to `german_YYYY-MM-DD_HHMMSS.db` with a `.sha256` manifest beside it. The services run as `jae` with the rest of the system read-only; they can write only the snapshot folder.
+
+**How the second copy works:** as with the movement-journal backups, the second Pi *pulls*; the primary holds no credential for it. The second Pi's key (`~/.ssh/german_backup_pull_ed25519` on -02) is limited in `~/.ssh/authorized_keys` on -01 to:
+
+```
+restrict,from="<-02 LAN address>",command="/usr/bin/python3 -B /home/jae/language_learning/scripts/db_backup.py channel" ssh-ed25519 … german-backup-pull@pi5-homelab-02
+```
+
+That forced command allows only three requests: describe the newest snapshot, send a snapshot by name, and record a receipt. No shell, no port forwarding. The pull checks size, SHA-256 and `integrity_check` before keeping a snapshot; a bad download is deleted and the service fails. -01's host key is pinned in `~/.config/german-backup/known_hosts` on -02, and the primary's address is in `~/.config/german-backup/pull.env` (`PRIMARY=jae@<-01 LAN address>`), outside the repo. Both LAN addresses must stay fixed; if they change, update `pull.env`, `known_hosts` and the `from=` option.
+
+### Is it working?
+
+On pi5-homelab-01:
+
+```bash
+python3 -B ~/language_learning/scripts/db_backup.py status   # exit 0 = fine
+systemctl list-timers 'german-practice*'
+journalctl -u german-practice-backup -n 5 -o cat
+```
+
+`status` shows the number of snapshots, the newest one and its age, and whether the newest one has been confirmed on the second Pi. It exits 1 and says `STALE` or `MISSING` when the last snapshot is older than 26 hours or has not reached -02. The nightly log also says whether the previous snapshot made it off the Pi. On pi5-homelab-02, a failed pull leaves the service failed (`systemctl --failed`, `journalctl -u german-practice-backup-pull -n 5 -o cat`).
+
+Take a snapshot by hand (e.g. before an import): `sudo systemctl start german-practice-backup.service`.
+
+### First-time setup
+
+On pi5-homelab-01:
+
+```bash
+mkdir -p ~/language_learning-backups && chmod 700 ~/language_learning-backups
+cd ~/language_learning
+sudo install -m 644 deploy/pi/german-practice-backup.service deploy/pi/german-practice-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now german-practice-backup.timer
+```
+
+On pi5-homelab-02 (`ssh pi5b`):
+
+```bash
+git clone https://github.com/sousajimothy/language_learning.git ~/language_learning
+mkdir -p ~/language_learning-backups ~/.config/german-backup
+chmod 700 ~/language_learning-backups ~/.config/german-backup
+ssh-keygen -t ed25519 -N '' -C german-backup-pull@pi5-homelab-02 -f ~/.ssh/german_backup_pull_ed25519
+ssh-keyscan -t ed25519 <-01 LAN address> > ~/.config/german-backup/known_hosts
+ssh-keygen -lf ~/.config/german-backup/known_hosts    # must match `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on -01
+echo 'PRIMARY=jae@<-01 LAN address>' > ~/.config/german-backup/pull.env
+chmod 600 ~/.config/german-backup/*
+```
+
+Add the restricted line above (with the new public key) to `~/.ssh/authorized_keys` on -01, then on -02:
+
+```bash
+cd ~/language_learning
+sudo install -m 644 deploy/pi/german-practice-backup-pull.service deploy/pi/german-practice-backup-pull.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl start german-practice-backup-pull.service
+journalctl -u german-practice-backup-pull -n 5 -o cat     # "copied …; receipt recorded"
+sudo systemctl enable --now german-practice-backup-pull.timer
+```
+
+The pull code on -02 changes rarely; after a change to `german_pipeline/backup.py` run `git -C ~/language_learning pull --ff-only` there too.
+
+## Restore
+
+Restoring replaces the live DB, so answers given after the chosen snapshot are lost. Never copy a snapshot over a running DB.
+
+On pi5-homelab-01:
+
+```bash
+cd ~/language_learning
+python3 -B scripts/db_backup.py list                     # pick a snapshot
+docker compose stop                                      # 1. stop the stack
+ls ~/language_learning-data                              # only german.db (no german.db-journal / -wal)
+TS=$(date +%Y%m%d-%H%M%S)
+mv ~/language_learning-data/german.db ~/language_learning-data/german.db.before-restore-$TS   # 2. keep the current DB
+python3 -B scripts/db_backup.py restore german_YYYY-MM-DD_HHMMSS.db ~/language_learning-data/german.db
+docker compose start                                     # 3. start
+curl -s 127.0.0.1:8010/health                            # 4. verify: "status":"ok"
+curl -s -o /dev/null -w '%{http_code}\n' 127.0.0.1:8010/queue   # 200
+```
+
+If `german.db-journal` or `german.db-wal` is in the data folder after stopping, move it aside together with `german.db`; it belongs to the old DB. `restore` checks the snapshot's SHA-256 and `integrity_check`, writes it to a new file and refuses to overwrite an existing one. To restore from the second Pi, copy the snapshot and its `.sha256` from `pi5-homelab-02:~/language_learning-backups/` into `~/language_learning-backups/` on -01 first (e.g. `scp` via the PC), then follow the same steps. Once the restored DB is confirmed, the `before-restore` file can be deleted.
+
+Tested once on a DB copy (2026-11-29): snapshot restored, integrity check passed, `/health` and `/queue` served from it, answer counts equal to the snapshot's.
