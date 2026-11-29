@@ -45,3 +45,22 @@ def test_image_installs_pinned_requirements_only():
 
 def test_data_folder_is_gitignored():
     assert re.search(r"^data/$", (ROOT / ".gitignore").read_text(encoding="utf-8"), flags=re.M)
+
+
+def test_backup_units_run_as_the_pi_user_and_write_only_snapshots():
+    units = sorted((ROOT / "deploy" / "pi").glob("german-practice-backup*.service"))
+    assert [u.name for u in units] == ["german-practice-backup-pull.service",
+                                       "german-practice-backup.service"]
+    for unit in units:
+        text = unit.read_text(encoding="utf-8")
+        assert "User=jae" in text and "User=root" not in text
+        assert "ProtectSystem=strict" in text and "ProtectHome=read-only" in text
+        assert re.findall(r"^ReadWritePaths=(.*)$", text, flags=re.M) == \
+            ["/home/jae/language_learning-backups"]
+        assert "192.168." not in text, "LAN addresses belong in pull.env, not the repo"
+
+
+def test_backup_timers_persist_across_reboots():
+    for name in ("german-practice-backup.timer", "german-practice-backup-pull.timer"):
+        text = (ROOT / "deploy" / "pi" / name).read_text(encoding="utf-8")
+        assert "Persistent=true" in text and "WantedBy=timers.target" in text

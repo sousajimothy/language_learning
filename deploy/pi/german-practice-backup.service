@@ -1,0 +1,26 @@
+# Nightly snapshot of the Pi's german.db (issue #69).  Install on the primary
+# Pi (pi5-homelab-01); see docs/PI_HOSTING.md.  Paths assume user jae.
+[Unit]
+Description=German practice: snapshot german.db (online backup, integrity check, retention)
+
+[Service]
+Type=oneshot
+User=jae
+Group=jae
+ExecStart=/usr/bin/python3 -B /home/jae/language_learning/scripts/db_backup.py backup
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+# The DB is read only; snapshots are the only thing written.
+ProtectHome=read-only
+ReadWritePaths=/home/jae/language_learning-backups
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+StandardOutput=journal
+StandardError=journal

@@ -1,0 +1,11 @@
+# Runs german-practice-backup.service every night; catches up after downtime.
+[Unit]
+Description=German practice: nightly german.db snapshot
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 Africa/Johannesburg
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+# Hourly: a missed night or a failed copy is retried within the hour.
+[Unit]
+Description=German practice: pull german.db snapshots hourly
+
+[Timer]
+OnCalendar=*-*-* *:20:00
+RandomizedDelaySec=2min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
