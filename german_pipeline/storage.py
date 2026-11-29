@@ -35,6 +35,9 @@ Key design decisions:
 
 Selection order:
 
+0. **Due for review** — items whose spaced-repetition due date
+   (``review_state``, see ``german_pipeline.srs``) is today or earlier,
+   most overdue first.  The weakness ranking below orders everything else.
 1. **Highest priority** — weakest items with error-pattern signals surface first.
    Unseen items score ``priority = 1.0`` (maximum base, zero boosts) and share
    the top bucket with always-wrong items.
@@ -46,9 +49,11 @@ from __future__ import annotations
 
 import random
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
+
+from german_pipeline import srs
 
 # ---------------------------------------------------------------------------
 # DDL — one constant per table keeps init_db() easy to extend
@@ -161,12 +166,38 @@ BEGIN
 END;
 """
 
+# Spaced-repetition schedule, one row per vocab item that has been answered
+# at least once (no row = new item).  Rules live in german_pipeline.srs.
+# Dates are local calendar days as 'YYYY-MM-DD'.
+_DDL_REVIEW_STATE = """
+CREATE TABLE IF NOT EXISTS review_state (
+    vocab_id        INTEGER PRIMARY KEY REFERENCES vocab_items(id) ON DELETE CASCADE,
+    box             INTEGER NOT NULL DEFAULT 0,
+    due_date        TEXT    NOT NULL,
+    introduced_on   TEXT    NOT NULL,
+    last_reviewed   TEXT,
+    seen            INTEGER NOT NULL DEFAULT 0,
+    lapses          INTEGER NOT NULL DEFAULT 0,
+    updated_at      TEXT    NOT NULL
+);
+"""
+
+_DDL_REVIEW_STATE_IDX_DUE = """
+CREATE INDEX IF NOT EXISTS idx_review_state_due
+    ON review_state(due_date);
+"""
+
 _ALL_DDL = [
     _DDL_VOCAB_ITEMS, _DDL_EXAMPLES, _DDL_ATTEMPTS,
     _DDL_IMPORTS, _DDL_IMPORTS_IDX_HASH, _DDL_IMPORTS_IDX_PATH,
     _DDL_CONVERSATIONS, _DDL_CHAT_MESSAGES,
     _DDL_CHAT_MESSAGES_IDX, _DDL_CHAT_UPDATE_TRIGGER,
+    _DDL_REVIEW_STATE, _DDL_REVIEW_STATE_IDX_DUE,
 ]
+
+#: Schema version stored in ``PRAGMA user_version``.  Bump it and add a step
+#: to ``_migrate`` when existing DBs need data changes, not just new tables.
+SCHEMA_VERSION: int = 1
 
 
 # ---------------------------------------------------------------------------
@@ -185,14 +216,72 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
 
 
 def init_db(con: sqlite3.Connection) -> None:
-    """Create all pipeline tables if they do not already exist.
+    """Create all pipeline tables if they do not already exist, then migrate.
 
-    Safe to call multiple times (idempotent — uses ``CREATE TABLE IF NOT EXISTS``).
+    Safe to call multiple times (idempotent — uses ``CREATE TABLE IF NOT EXISTS``
+    and ``PRAGMA user_version`` to run each migration once).
     Commits the transaction before returning.
     """
     for ddl in _ALL_DDL:
         con.execute(ddl)
+    _migrate(con)
     con.commit()
+
+
+def schema_version(con: sqlite3.Connection) -> int:
+    return con.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _migrate(con: sqlite3.Connection) -> None:
+    """Bring an existing DB up to ``SCHEMA_VERSION`` (tables already exist)."""
+    version = schema_version(con)
+    if version < 1:
+        # v1 (#29): seed the review schedule from past attempts, unless rows
+        # are already there (never overwrite live schedule data).
+        if con.execute("SELECT COUNT(*) FROM review_state").fetchone()[0] == 0:
+            srs.seed_from_attempts(con)
+        version = 1
+    con.execute(f"PRAGMA user_version = {int(version)}")
+
+
+def record_attempt(
+    con: sqlite3.Connection,
+    *,
+    vocab_id: int,
+    drill_type: str,
+    prompt: str,
+    user_answer: Optional[str],
+    is_correct: bool,
+    error_tags: Optional[str],
+    latency_ms: Optional[int],
+    ts: Optional[str] = None,
+    on: Optional[date] = None,
+) -> srs.ReviewState:
+    """Log one practice answer and update the item's review schedule.
+
+    The ``attempts`` row and the ``review_state`` update are committed
+    together.  *ts* defaults to now (UTC ISO); *on* is the schedule day and
+    defaults to today (local).  Returns the item's new review state.
+    """
+    if ts is None:
+        ts = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    try:
+        con.execute(
+            "INSERT INTO attempts "
+            "(vocab_id, drill_type, prompt, user_answer, is_correct, "
+            " error_tags, latency_ms, ts) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (vocab_id, drill_type, prompt, user_answer, int(is_correct),
+             error_tags, latency_ms, ts),
+        )
+        state = srs.record_answer(
+            con, vocab_id, bool(is_correct), on=on, latency_ms=latency_ms,
+        )
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    return state
 
 
 def list_tables(con: sqlite3.Connection) -> list[str]:
@@ -729,11 +818,19 @@ def select_practice_items(
     source_prefix: Optional[str] = None,
     default_pipeline_only: bool = True,
     seed: Optional[int] = None,
+    due_first: bool = True,
+    today: Optional[date] = None,
 ) -> list[dict]:
     """Return up to *n* vocab items ranked for adaptive practice.
 
-    Items are ordered by a composite **priority score** (higher = shown
-    sooner) computed over the last ``_SELECTION_WINDOW_DAYS`` days::
+    **Due items first** (``due_first=True``): items whose ``review_state``
+    due date is on or before *today* (default: local today) come first,
+    most overdue first, then lowest box.  The DB must have been through
+    :func:`init_db` so the ``review_state`` table exists.
+
+    All other items (new, and not yet due) follow, ordered by a composite
+    **priority score** (higher = shown sooner) computed over the last
+    ``_SELECTION_WINDOW_DAYS`` days::
 
         base              = 1.0 - COALESCE(acc_window, 0.0)
         near_miss_rate    = near_miss_window / attempts_window
@@ -778,13 +875,17 @@ def select_practice_items(
     seed:
         Integer seed for the Python shuffle tie-break.  ``None`` gives a
         non-deterministic session.
+    due_first:
+        Put due items first.  ``False`` gives the pure weakness ranking.
+    today:
+        Schedule day used to decide what is due (tests pass a fixed date).
 
     Returns
     -------
     list[dict]
         Each dict has keys: ``id``, ``de``, ``de_mit_artikel``, ``en``,
-        ``notes``, ``source``.  At most *n* items; may be fewer if the
-        filtered table has fewer rows.
+        ``notes``, ``source``, ``due``.  At most *n* items; may be fewer if
+        the filtered table has fewer rows.
     """
     # ── Build WHERE clause ────────────────────────────────────────────────
     if source is not None and source_prefix is not None:
@@ -856,8 +957,11 @@ def select_practice_items(
         "                          AND a.is_correct = 0 "
         "                          AND a.error_tags LIKE '%article%' "
         "                     THEN 1 ELSE 0 END), 0)                         AS article_wrong_window, "
-        "        MAX(a.ts)                                                    AS last_seen "
+        "        MAX(a.ts)                                                    AS last_seen, "
+        "        r.due_date                                                   AS due_date, "
+        "        r.box                                                        AS box "
         "    FROM vocab_items v "
+        "    LEFT JOIN review_state r ON r.vocab_id = v.id "
         "    LEFT JOIN attempts a "
         "        ON  a.vocab_id = v.id "
         "        AND a.ts >= ? "
@@ -896,7 +1000,14 @@ def select_practice_items(
     finally:
         con.row_factory = old_factory
 
-    # Convert to plain dicts — callers only need the vocab fields
+    # Convert to plain dicts — callers only need the vocab fields, plus
+    # ``due`` (True when the review schedule says the item is due today).
+    today_iso = (today or srs.today()).isoformat()
+    due_map = {
+        row["id"]: due_first and row["due_date"] is not None
+        and row["due_date"] <= today_iso
+        for row in rows
+    }
     items = [
         {
             "id":             row["id"],
@@ -905,22 +1016,34 @@ def select_practice_items(
             "en":             row["en"],
             "notes":          row["notes"],
             "source":         row["source"],
+            "due":            due_map[row["id"]],
         }
         for row in rows
     ]
 
-    # ── Shuffle within ties, then enforce priority order ──────────────────
-    # Shuffle first so equal-(priority, last_seen) items are randomised
-    # (reproducibly when seed is set).  Re-sort with a stable key so the
-    # shuffle result is preserved within each tie group.
-    # Negate priority so that higher priority → smaller sort key → earlier.
-    # NULL last_seen → "" which sorts before any real ISO timestamp, keeping
-    # never-seen items at the front within each priority bucket.
+    # ── Shuffle within ties, then enforce the order ───────────────────────
+    # Shuffle first so tied items are randomised (reproducibly when seed is
+    # set).  Re-sort with a stable key so the shuffle result is preserved
+    # within each tie group.
+    #
+    # 1. Due items (review schedule), most overdue first, then lowest box,
+    #    then the weakness priority.
+    # 2. Everything else by the weakness ranking: negated priority (higher →
+    #    earlier), then last_seen with NULL → "" so never-seen items come
+    #    first within each priority bucket.
     rng = random.Random(seed)
     rng.shuffle(items)
     pri_map  = {row["id"]: row["priority"]          for row in rows}
     last_map = {row["id"]: (row["last_seen"] or "")  for row in rows}
-    items.sort(key=lambda it: (-pri_map[it["id"]], last_map[it["id"]]))
+    row_map  = {row["id"]: row for row in rows}
+
+    def _key(it):
+        i = it["id"]
+        if due_map[i]:
+            return (0, row_map[i]["due_date"], row_map[i]["box"], -pri_map[i], "")
+        return (1, "", 0, -pri_map[i], last_map[i])
+
+    items.sort(key=_key)
 
     return items[:n]
 

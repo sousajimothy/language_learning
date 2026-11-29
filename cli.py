@@ -1169,6 +1169,9 @@ def practice(
     con = storage.connect(db)
 
     try:
+        # Creates / seeds the review schedule on first run (no-op afterwards)
+        storage.init_db(con)
+
         # ── Auto-select source when no filter provided ─────────────────────
         source, source_prefix = _auto_resolve_source(con, source, source_prefix)
 
@@ -1269,8 +1272,6 @@ def practice(
 
             # ── Display result ─────────────────────────────────────────────
             if is_correct:
-                # TODO(srs-latency): when SRS intervals exist, modulate them
-                # here: fast (<3s) -> full interval, slow (>=8s) -> 0.8x.
                 badge = _latency_badge(latency_ms)
                 typer.echo(f"  ✅ Correct!  {badge}" if badge else "  ✅ Correct!")
                 if latency_ms > 0:
@@ -1301,25 +1302,19 @@ def practice(
                 typer.echo(f"  ❌ Expected: {gold_answer}\n")
                 hot_streak = 0
 
-            # ── Log attempt ───────────────────────────────────────────────
-            ts = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-            con.execute(
-                "INSERT INTO attempts "
-                "(vocab_id, drill_type, prompt, user_answer, is_correct, "
-                " error_tags, latency_ms, ts) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    item["id"],
-                    drill_type,
-                    prompt,
-                    user_answer,
-                    int(is_correct),
-                    error_tags,
-                    latency_ms,
-                    ts,
-                ),
+            # ── Log attempt + update the review schedule (srs.py) ─────────
+            # Committed per answer.  latency_ms goes on to
+            # srs.interval_days, the hook for TODO(srs-latency).
+            storage.record_attempt(
+                con,
+                vocab_id=item["id"],
+                drill_type=drill_type,
+                prompt=prompt,
+                user_answer=user_answer,
+                is_correct=is_correct,
+                error_tags=error_tags,
+                latency_ms=latency_ms,
             )
-            con.commit()   # persist each attempt immediately
 
         # ── Session summary ───────────────────────────────────────────────
         answered = q_num
