@@ -6,8 +6,10 @@ All session state keys are prefixed with "practice_".
 
 The config phase leads with today's plan (issue #59, ``german_pipeline.daily``):
 at most the daily goal of reviews plus a few new items, a warm-up after a
-break, and a "done for today" state.  Extra practice ("keep going") is
-optional and uses the session options below it.
+break, and a "done for today" state.  New items are mixed in among the
+reviews (issue #63), marked "New word" on the question card, and the
+question header shows how many of the session's items are new.  Extra
+practice ("keep going") is optional and uses the session options below it.
 """
 
 from __future__ import annotations
@@ -131,6 +133,21 @@ def _inject_css() -> None:
     padding: 0.2rem 0.65rem;
     border-radius: 4px;
     margin-bottom: 1rem;
+}
+
+/* New word marker next to the drill badge (issue #63) */
+.new-badge {
+    display: inline-block;
+    font-size: 0.6rem;
+    font-weight: 800;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    padding: 0.2rem 0.65rem;
+    border-radius: 4px;
+    margin: 0 0 1rem 0.4rem;
+    background: rgba(214,158,46,0.13);
+    color: #D69E2E;
+    border: 1px solid rgba(214,158,46,0.3);
 }
 
 /* ── Question prompt ──────────────────────────────────────── */
@@ -316,6 +333,7 @@ def _start_session(items: list[dict], *, kind: str, mode: str, n: int,
         "practice_welcome_back":  welcome_back,
         "practice_mode":          mode,
         "practice_n":             min(n, len(items)) if kind == "plan" else n,
+        "practice_n_new":         sum(1 for it in items[:n] if it.get("new")),
         "practice_items":         items,
         "practice_rng":           rng,
         "practice_allowed":       allowed_types,
@@ -354,13 +372,41 @@ def _plan_html(plan: daily.TodayPlan) -> str:
     return html
 
 
-def _drill_badge_html(drill_type: str) -> str:
+def _drill_badge_html(drill_type: str, is_new: bool = False) -> str:
     label, color = DRILL_LABELS.get(drill_type, ("Drill", "#718096"))
-    return (
+    html = (
         f'<span class="drill-badge" style="'
         f'background:{color}22;color:{color};border:1px solid {color}44;">'
         f'{label}</span>'
     )
+    if is_new:
+        html += '<span class="new-badge" title="A word you have not practised before">✨ New word</span>'
+    return html
+
+
+def _mark_new(con, items: list[dict]) -> None:
+    """Set ``item["new"]`` for items never answered (no review_state row).
+
+    Today's plan items already carry it (``daily.plan_items``); this does the
+    same for extra practice.
+    """
+    ids = [it["id"] for it in items]
+    if not ids:
+        return
+    ph = ", ".join("?" * len(ids))
+    scheduled = {r[0] for r in con.execute(
+        f"SELECT vocab_id FROM review_state WHERE vocab_id IN ({ph})", ids)}
+    for it in items:
+        it["new"] = it["id"] not in scheduled
+
+
+def _question_meta_html(q_num: int, n: int) -> str:
+    """'Question 4 of 20 · 3 new' (the new/review split of today's plan, issue #63)."""
+    meta = f'Question {q_num + 1} of {n}'
+    n_new = st.session_state.get("practice_n_new", 0)
+    if st.session_state.get("practice_kind") == "plan" and n_new:
+        meta += f' · {n_new} new'
+    return f'<div class="progress-meta"><span>{meta}</span></div>'
 
 
 # ---------------------------------------------------------------------------
@@ -525,6 +571,7 @@ if phase == "config":
                 ),
                 seed=seed,
             )
+            _mark_new(con, items)
         finally:
             con.close()
 
@@ -558,19 +605,16 @@ elif phase == "question":
     )
 
     # ── Progress bar ──────────────────────────────────────────────────
-    st.markdown(
-        f'<div class="progress-meta">'
-        f'<span>Question {q_num + 1} of {n}</span>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown(_question_meta_html(q_num, n), unsafe_allow_html=True)
     st.progress(q_num / n)
 
     st.markdown('<div style="height:0.5rem"></div>', unsafe_allow_html=True)
 
     # ── Question card ─────────────────────────────────────────────────
     with st.container(border=True):
-        st.markdown(_drill_badge_html(drill_type), unsafe_allow_html=True)
+        current = st.session_state.get("practice_current_item") or {}
+        st.markdown(_drill_badge_html(drill_type, bool(current.get("new"))),
+                    unsafe_allow_html=True)
 
         if drill_type == "cloze":
             st.markdown(
@@ -705,10 +749,7 @@ elif phase == "answer":
         unsafe_allow_html=True,
     )
 
-    st.markdown(
-        f'<div class="progress-meta"><span>Question {q_num + 1} of {n}</span></div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown(_question_meta_html(q_num, n), unsafe_allow_html=True)
     st.progress((q_num + 1) / n)
     st.markdown('<div style="height:0.5rem"></div>', unsafe_allow_html=True)
 

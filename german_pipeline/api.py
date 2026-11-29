@@ -8,8 +8,10 @@ Endpoints (JSON):
 * ``GET  /health``  — DB path and schema version.
 * ``GET  /queue``   — today's plan (issue #59): at most the daily goal of
   reviews, most at-risk first, plus new items up to the daily cap, each with
-  a ready-to-show drill.  Same plan and drill code as the Streamlit Practice
-  page (``daily.today_plan`` + ``drills.pick_plan_drill``).  When today's
+  a ready-to-show drill.  Same plan, order and drill code as the Streamlit
+  Practice page (``daily.today_plan`` + ``drills.pick_plan_drill``): a
+  warm-up first after a break, then new items mixed in among the reviews
+  (issue #63).  ``box: null`` marks a new item (never answered).  When today's
   plan is done, ``plan.done_for_today`` is true and ``items`` is empty;
   ``extra=true`` gives optional "keep going" items (ready and weak items,
   ``storage.select_practice_items``).  Answers are not included.
@@ -67,7 +69,9 @@ class QueueItem(BaseModel):
     prompt: str
     choices: Optional[list[str]] = Field(None, description="Options for MCQ drills; submit the chosen text.")
     due: bool = Field(description="Due for review today (otherwise new or weak).")
-    box: Optional[int] = Field(None, description="Leitner box; null for a new item.")
+    box: Optional[int] = Field(
+        None, description="Leitner box. null marks a new item (never answered); "
+                          "show it as 'new'.")
     source: Optional[str] = None
 
 
@@ -168,7 +172,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         con: sqlite3.Connection = Depends(get_con),
     ) -> Queue:
         """Today's plan: reviews up to the daily goal (most at-risk first,
-        a warm-up first after a break), then new items up to the daily cap.
+        a warm-up first after a break) with new items up to the daily cap
+        mixed in among them (one new item after every two reviews).
 
         All sources by default; narrow with *source* or *source_prefix*.
         """
