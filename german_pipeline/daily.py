@@ -29,8 +29,9 @@ the whole backlog:
   day: each day shows ``min(goal, waiting + falling due)``.
 
 The daily goal and new-item cap live in the ``settings`` table
-(:func:`get_settings` / :func:`set_settings`).  Home, Practice, Stats and the
-API all read today's plan through :func:`today_plan`, so their numbers match.
+(:func:`get_settings` / :func:`set_settings`).  Home, Practice, Stats, the
+API and CLI ``practice`` all read today's plan through :func:`today_plan`, so
+their numbers match.
 """
 
 from __future__ import annotations

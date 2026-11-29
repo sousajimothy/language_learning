@@ -10,7 +10,9 @@ Usage:
     python cli.py import-word-trees [--db PATH] [--dry-run] [--no-backup]
       Word-tree verbs (word_trees/data.js) as practice items under source 'word_trees'
     python cli.py practice    [--db PATH] [--n N] [--source LABEL] [--source-prefix PREFIX]
-                              [--seed INT] [--mode MODE]
+                              [--seed INT] [--mode MODE] [--extra]
+      Today's plan by default (same items and order as GET /queue);
+      --extra for optional practice beyond it
     python cli.py stats      [--db PATH] [--days N] [--source LABEL] [--source-prefix PREFIX]
     python cli.py report     [--db PATH] [--days N] [--n N] [--source LABEL] [--source-prefix PREFIX]
     python cli.py export-pack       [--db PATH] [--days N] [--worst-n N] [--missed-n N]
@@ -29,10 +31,12 @@ storing in the DB, unless the label already begins with a known prefix:
     --format pipeline --source teams_01   →  stored as ``pipeline:teams_01``
     --format anki     --source deck_A     →  stored as ``anki:deck_A``
 
-The ``practice`` command defaults to ``source LIKE 'pipeline:%'`` so that
-structured (richer) items are practised by default.  Use ``--source-prefix``
-to change this, e.g. ``--source-prefix anki:`` or ``--source-prefix ""``
-for everything.
+``practice`` runs today's plan (``german_pipeline.daily``) over all sources;
+``--source`` / ``--source-prefix`` narrow the plan, as ``GET /queue`` does.
+``practice --extra`` (and ``quick``, ``drill-*``, ``focus``) default to the
+latest pipeline source so that structured (richer) items are practised.  Use
+``--source-prefix`` to change this, e.g. ``--source-prefix anki:`` or
+``--source-prefix ""`` for everything.
 """
 
 from __future__ import annotations
@@ -50,6 +54,7 @@ from typing import Optional
 
 import typer
 
+from german_pipeline import daily as daily_plan   # `daily` is also a CLI command
 from german_pipeline import drills
 from german_pipeline import grade as grade_module
 from german_pipeline import ingest_export
@@ -1175,20 +1180,22 @@ def practice(
         help="Path to the SQLite database file.",
         show_default=True,
     ),
-    n: int = typer.Option(
-        10,
+    n: Optional[int] = typer.Option(
+        None,
         "--n",
-        help="Number of questions per session.",
-        show_default=True,
+        help=(
+            "Maximum number of questions.  Default: the rest of today's plan; "
+            "10 with --extra."
+        ),
         min=1,
     ),
     source: Optional[str] = typer.Option(
         None,
         "--source",
         help=(
-            "Exact source label to filter vocab items "
-            "(e.g. 'pipeline:teams_01').  "
-            "Mutually exclusive with --source-prefix."
+            "Exact source label (e.g. 'pipeline:teams_01').  Narrows today's "
+            "plan to that source, as GET /queue does; with --extra, filters "
+            "the extra items.  Mutually exclusive with --source-prefix."
         ),
     ),
     source_prefix: Optional[str] = typer.Option(
@@ -1196,9 +1203,9 @@ def practice(
         "--source-prefix",
         help=(
             "Source prefix filter: selects items where source LIKE "
-            "'{prefix}%%'.  "
-            "Use 'pipeline:' (default when neither flag is given) or "
-            "'anki:' to switch buckets.  "
+            "'{prefix}%%'.  Narrows today's plan (default: all sources).  "
+            "With --extra the default is the latest pipeline source; use "
+            "'pipeline:' or 'anki:' to switch buckets.  "
             "Mutually exclusive with --source."
         ),
     ),
@@ -1206,28 +1213,42 @@ def practice(
         None,
         "--seed",
         help=(
-            "Integer seed for reproducible item ordering.  "
-            "Affects the random tie-break shuffle applied after the "
-            "adaptive (accuracy + recency) ranking.  "
-            "Omit for a non-deterministic session."
+            "Integer seed for reproducible drills (and, with --extra, item "
+            "ordering).  Omit for a non-deterministic session."
         ),
     ),
     mode: PracticeMode = typer.Option(
         PracticeMode.mixed,
         "--mode",
         help=(
-            "Restrict drill types for this session.  "
+            "Preferred drill types.  "
             "'mixed' (default): all drill types.  "
             "'translate': English → German (en_to_de) only.  "
             "'articles': article-recall drills only (article / mcq_article).  "
             "'cloze': fill-in-the-blank drills only.  "
             "'mcq': multiple-choice drills only (mcq_en_to_de / mcq_article).  "
-            "Non-mixed modes fetch up to n×3 candidates and skip ineligible items."
+            "Today's plan never skips an item: one that fits no drill of the "
+            "mode gets another drill type.  With --extra, non-mixed modes fetch "
+            "up to n×3 candidates and skip ineligible items."
         ),
         show_default=True,
     ),
+    extra: bool = typer.Option(
+        False,
+        "--extra",
+        help=(
+            "Keep going: optional practice beyond today's plan (ready and weak "
+            "items; --n questions, latest pipeline source by default)."
+        ),
+        is_flag=True,
+    ),
 ) -> None:
-    """Run an interactive practice session and log every attempt to the DB."""
+    """Practise today's plan (or extra items with --extra) and log every attempt.
+
+    Without --extra this asks the same items, in the same order, as the
+    Practice page and ``GET /queue``: reviews up to the daily goal (a warm-up
+    first after a break) with new words mixed in, up to the daily cap.
+    """
     # ── Validate mutually-exclusive filters ───────────────────────────────
     if source and source_prefix:
         typer.echo(
@@ -1245,172 +1266,257 @@ def practice(
     try:
         # Creates / seeds the review schedule on first run (no-op afterwards)
         storage.init_db(con)
-
-        # ── Auto-select source when no filter provided ─────────────────────
-        source, source_prefix = _auto_resolve_source(con, source, source_prefix)
-
-        # ── Mode setup ────────────────────────────────────────────────────
         allowed_types = _MODE_ALLOWED_TYPES[mode]
-        is_mixed = mode == PracticeMode.mixed
-
-        # Non-mixed modes fetch extra candidates because some items will be
-        # skipped when they are ineligible for the requested drill type.
-        fetch_n = n if is_mixed else n * 3
-
-        # ── Adaptive item selection via storage helper ─────────────────────
-        items = storage.select_practice_items(
-            con,
-            fetch_n,
-            source=source or None,
-            source_prefix=source_prefix if source_prefix is not None else None,
-            default_pipeline_only=(source is None and source_prefix is None),
-            seed=seed,
-        )
-
-        if not items:
-            typer.echo("⚠️  No vocab items found for the given filter — nothing to practice.")
-            raise typer.Exit(code=0)
-
-        mode_note = f"  [mode={mode.value}]" if not is_mixed else ""
-        seed_note = f"  (seed={seed})" if seed is not None else ""
-        # Mixed: show the actual item count (may be < n when DB is small).
-        # Non-mixed: show the target n; actual count is determined during the loop.
-        display_n = len(items) if is_mixed else n
-        typer.echo(f"\n🎓 Practice session — {display_n} question(s){mode_note}{seed_note}\n")
-
-        # ── Session RNG (seeded for reproducible MCQ option ordering) ────────
         rng = random.Random(seed)   # seed=None gives a non-deterministic RNG
-
-        # ── Question loop ─────────────────────────────────────────────────
-        n_correct   = 0
-        correct_latencies: list[int] = []   # known latencies of correct answers
-        q_num       = 0   # questions asked so far (≤ n)
-        hot_streak  = 0
-        best_streak = 0
-
-        for item in items:
-            if q_num >= n:
-                break
-
-            result = drills.pick_drill_with_pool(item, items, rng, allowed_types)
-            if result is None:
-                continue   # item ineligible for this mode — try the next candidate
-
-            q_num += 1
-            drill_type, prompt, gold_answer, choices, correct_idx = result
-
-            # ── Display prompt ─────────────────────────────────────────────
-            typer.echo(f"Q{q_num}/{display_n}  [{drill_type}]")
-            if drill_type == "cloze":
-                typer.echo(f"  Fill in the blank: {prompt}")
-            elif drill_type in ("mcq_en_to_de", "mcq_article"):
-                typer.echo(f"  {prompt}")
-                for _i, _choice in enumerate(choices):    # choices is not None here
-                    typer.echo(f"    {'ABCD'[_i]}) {_choice}")
-            else:
-                typer.echo(f"  {prompt}")
-
-            t_start = time.perf_counter()
-            try:
-                user_answer_raw = input("  > ").strip()
-            except (EOFError, KeyboardInterrupt):
-                typer.echo("\n\nSession interrupted — progress saved.")
-                break
-            latency_ms = int((time.perf_counter() - t_start) * 1000)
-
-            # ── Grade ──────────────────────────────────────────────────────
-            if drill_type in ("mcq_en_to_de", "mcq_article"):
-                choice_idx = _parse_mcq_choice(user_answer_raw, len(choices))
-                if choice_idx is None:
-                    # Unrecognised input — count as wrong
-                    is_correct  = False
-                    user_answer = user_answer_raw or "(no answer)"
-                    error_tags  = "mcq"
-                    similarity  = None
-                else:
-                    is_correct  = (choice_idx == correct_idx)
-                    user_answer = f"{'ABCD'[choice_idx]}: {choices[choice_idx]}"
-                    if is_correct:
-                        error_tags = ""
-                    elif drill_type == "mcq_article":
-                        # "article" tag lets Step 7 selection pick up the signal
-                        error_tags = "mcq article"
-                    else:
-                        error_tags = "mcq"
-                    similarity = None
-            else:
-                user_answer = user_answer_raw
-                is_correct, error_tags, similarity = grade_module.grade(
-                    drill_type, gold_answer, user_answer
-                )
-
-            # ── Display result ─────────────────────────────────────────────
-            if is_correct:
-                badge = _latency_badge(latency_ms)
-                typer.echo(f"  ✅ Correct!  {badge}" if badge else "  ✅ Correct!")
-                if latency_ms > 0:
-                    correct_latencies.append(latency_ms)
-                n_correct += 1
-                hot_streak += 1
-                best_streak = max(best_streak, hot_streak)
-                if hot_streak == 3:
-                    typer.echo("  🔥 3 in a row!")
-                elif hot_streak == 5:
-                    typer.echo("  🔥🔥 5 in a row! On fire!")
-                elif hot_streak >= 10 and hot_streak % 5 == 0:
-                    typer.echo(f"  🔥🔥🔥 {hot_streak} in a row! Unstoppable!")
-                typer.echo("")
-            elif drill_type in ("mcq_en_to_de", "mcq_article"):
-                correct_str = choices[correct_idx]
-                typer.echo(
-                    f"  ❌ Correct answer: {'ABCD'[correct_idx]}) {correct_str}\n"
-                )
-                hot_streak = 0
-            elif error_tags == "near_miss":
-                pct_score = int(similarity * 100) if similarity is not None else 0
-                typer.echo(
-                    f"  ⚠️  Close ({pct_score}% match) — Expected: {gold_answer}\n"
-                )
-                hot_streak = 0
-            else:
-                typer.echo(f"  ❌ Expected: {gold_answer}\n")
-                hot_streak = 0
-
-            # ── Log attempt + update the review schedule (srs.py) ─────────
-            # Committed per answer.  latency_ms goes on to
-            # srs.interval_days, the hook for TODO(srs-latency).
-            storage.record_attempt(
-                con,
-                vocab_id=item["id"],
-                drill_type=drill_type,
-                prompt=prompt,
-                user_answer=user_answer,
-                is_correct=is_correct,
-                error_tags=error_tags,
-                latency_ms=latency_ms,
-            )
-
-        # ── Session summary ───────────────────────────────────────────────
-        answered = q_num
-        if not is_mixed and answered < n:
-            typer.echo(
-                f"⚠️  Only {answered}/{n} questions generated — "
-                f"not enough {mode.value!r}-eligible items in the pool.\n"
-            )
-        pct = int(n_correct / answered * 100) if answered else 0
-        total_attempts = con.execute(
-            "SELECT COUNT(*) FROM attempts"
-        ).fetchone()[0]
-        typer.echo(
-            f"── Session complete ─────────────────────\n"
-            f"   Score          : {n_correct}/{answered} correct ({pct}%)\n"
-            f"   Total attempts : {total_attempts} (all sessions)\n"
-            f"   Best streak    : {best_streak}  🔥\n"
-            f"{_avg_response_line(correct_latencies)}"
-        )
-
+        notes = f"  [mode={mode.value}]" if mode != PracticeMode.mixed else ""
+        notes += f"  (seed={seed})" if seed is not None else ""
+        if extra:
+            _practice_extra(con, n or 10, source, source_prefix, seed, mode,
+                            allowed_types, rng, notes)
+        else:
+            _practice_plan(con, n, source, source_prefix, allowed_types, rng, notes)
     finally:
         con.close()
+
+
+def _plan_label(source: Optional[str], source_prefix: Optional[str]) -> str:
+    """'today's plan', with the source filter when one is given."""
+    if source:
+        return f"today’s plan ({source})"
+    if source_prefix:
+        return f"today’s plan ({source_prefix}*)"
+    return "today’s plan"
+
+
+def _practice_plan(con, n, source, source_prefix, allowed_types, rng, notes) -> None:
+    """Today's plan (issue #62): same plan, order and drills as ``GET /queue``.
+
+    Wording follows issue #59: no "overdue", no backlog size.
+    """
+    plan = daily_plan.today_plan(con, source=source, source_prefix=source_prefix)
+    label = _plan_label(source, source_prefix)
+
+    if plan.done_for_today:
+        if plan.done_today:
+            s = "s" if plan.done_today != 1 else ""
+            typer.echo(f"🎉 Done for today. You practised {plan.done_today} item{s} today.")
+        else:
+            typer.echo("🎉 Nothing planned for today: no words are ready and no new words are left.")
+        typer.echo("   Anything more is a bonus: `python cli.py practice --extra` to keep going.")
+        return
+
+    if plan.welcome_back and not plan.done_today:
+        typer.echo("👋 Welcome back! Today starts with a few words you know well, and no "
+                   "new words — just a gentle restart. The rest is spread over the next days.")
+    parts = []
+    if plan.reviews_left:
+        parts.append(f"{plan.reviews_left} to review")
+    if plan.new_left:
+        parts.append(f"{plan.new_left} new")
+    started = f" · {plan.done_today} done so far" if plan.done_today else ""
+    typer.echo(f"{label[0].upper() + label[1:]}: {' · '.join(parts)}{started}.")
+
+    pool = daily_plan.plan_items(con, plan)
+    items = pool[:n] if n else pool
+    typer.echo(f"\n🎓 Practice session — {len(items)} question(s){notes}\n")
+
+    def pick(item):
+        # Same calls, in the same order, as GET /queue: same drills for a seed.
+        return drills.pick_plan_drill(item, pool, rng, allowed_types)
+
+    result = _ask_items(con, items, len(items), len(items), pick)
+    _print_session_summary(con, result)
+
+    after = daily_plan.today_plan(con, source=source, source_prefix=source_prefix)
+    if plan.welcome_back and result.answered:
+        typer.echo(f"👋 Welcome back! You still remembered {result.n_correct} of {result.answered}.")
+    if after.done_for_today:
+        typer.echo("🎉 Done for today. Anything more is a bonus "
+                   "(`python cli.py practice --extra`).")
+    else:
+        left = after.remaining
+        s = "s" if left != 1 else ""
+        typer.echo(f"{left} item{s} left in {label} — whenever you like.")
+
+
+def _practice_extra(con, n, source, source_prefix, seed, mode, allowed_types, rng, notes) -> None:
+    """Keep going: ready and weak items beyond today's plan (the pre-#62 session)."""
+    # ── Auto-select source when no filter provided ─────────────────────
+    source, source_prefix = _auto_resolve_source(con, source, source_prefix)
+    is_mixed = mode == PracticeMode.mixed
+
+    # Non-mixed modes fetch extra candidates because some items will be
+    # skipped when they are ineligible for the requested drill type.
+    fetch_n = n if is_mixed else n * 3
+
+    # ── Adaptive item selection via storage helper ─────────────────────
+    items = storage.select_practice_items(
+        con,
+        fetch_n,
+        source=source or None,
+        source_prefix=source_prefix if source_prefix is not None else None,
+        default_pipeline_only=(source is None and source_prefix is None),
+        seed=seed,
+    )
+
+    if not items:
+        typer.echo("⚠️  No vocab items found for the given filter — nothing to practice.")
+        raise typer.Exit(code=0)
+
+    # Mixed: show the actual item count (may be < n when DB is small).
+    # Non-mixed: show the target n; actual count is determined during the loop.
+    display_n = len(items) if is_mixed else n
+    typer.echo(f"\n🎓 Practice session — {display_n} question(s){notes}\n")
+
+    def pick(item):
+        return drills.pick_drill_with_pool(item, items, rng, allowed_types)
+
+    result = _ask_items(con, items, n, display_n, pick)
+
+    if not is_mixed and result.answered < n:
+        typer.echo(
+            f"⚠️  Only {result.answered}/{n} questions generated — "
+            f"not enough {mode.value!r}-eligible items in the pool.\n"
+        )
+    _print_session_summary(con, result)
+
+
+@dataclasses.dataclass
+class _SessionResult:
+    answered: int = 0
+    n_correct: int = 0
+    best_streak: int = 0
+    correct_latencies: list = dataclasses.field(default_factory=list)
+
+
+def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
+    """Ask up to *n* questions from *items* and log each answer.
+
+    *pick(item)* returns a drill 5-tuple, or ``None`` to skip the item.
+    New words of today's plan (``item["new"]``) are marked.
+    """
+    res = _SessionResult()
+    hot_streak = 0
+    q_num = 0   # questions shown so far (≤ n)
+
+    for item in items:
+        if q_num >= n:
+            break
+
+        result = pick(item)
+        if result is None:
+            continue   # item ineligible for this mode — try the next candidate
+
+        q_num += 1
+        drill_type, prompt, gold_answer, choices, correct_idx = result
+
+        # ── Display prompt ─────────────────────────────────────────────
+        new_note = "  ✨ new word" if item.get("new") else ""
+        typer.echo(f"Q{q_num}/{display_n}  [{drill_type}]{new_note}")
+        if drill_type == "cloze":
+            typer.echo(f"  Fill in the blank: {prompt}")
+        elif drill_type in ("mcq_en_to_de", "mcq_article"):
+            typer.echo(f"  {prompt}")
+            for _i, _choice in enumerate(choices):    # choices is not None here
+                typer.echo(f"    {'ABCD'[_i]}) {_choice}")
+        else:
+            typer.echo(f"  {prompt}")
+
+        t_start = time.perf_counter()
+        try:
+            user_answer_raw = input("  > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            typer.echo("\n\nSession interrupted — progress saved.")
+            break
+        latency_ms = int((time.perf_counter() - t_start) * 1000)
+        res.answered += 1
+
+        # ── Grade ──────────────────────────────────────────────────────
+        if drill_type in ("mcq_en_to_de", "mcq_article"):
+            choice_idx = _parse_mcq_choice(user_answer_raw, len(choices))
+            if choice_idx is None:
+                # Unrecognised input — count as wrong
+                is_correct  = False
+                user_answer = user_answer_raw or "(no answer)"
+                error_tags  = "mcq"
+                similarity  = None
+            else:
+                is_correct  = (choice_idx == correct_idx)
+                user_answer = f"{'ABCD'[choice_idx]}: {choices[choice_idx]}"
+                if is_correct:
+                    error_tags = ""
+                elif drill_type == "mcq_article":
+                    # "article" tag lets Step 7 selection pick up the signal
+                    error_tags = "mcq article"
+                else:
+                    error_tags = "mcq"
+                similarity = None
+        else:
+            user_answer = user_answer_raw
+            is_correct, error_tags, similarity = grade_module.grade(
+                drill_type, gold_answer, user_answer
+            )
+
+        # ── Display result ─────────────────────────────────────────────
+        if is_correct:
+            badge = _latency_badge(latency_ms)
+            typer.echo(f"  ✅ Correct!  {badge}" if badge else "  ✅ Correct!")
+            if latency_ms > 0:
+                res.correct_latencies.append(latency_ms)
+            res.n_correct += 1
+            hot_streak += 1
+            res.best_streak = max(res.best_streak, hot_streak)
+            if hot_streak == 3:
+                typer.echo("  🔥 3 in a row!")
+            elif hot_streak == 5:
+                typer.echo("  🔥🔥 5 in a row! On fire!")
+            elif hot_streak >= 10 and hot_streak % 5 == 0:
+                typer.echo(f"  🔥🔥🔥 {hot_streak} in a row! Unstoppable!")
+            typer.echo("")
+        elif drill_type in ("mcq_en_to_de", "mcq_article"):
+            correct_str = choices[correct_idx]
+            typer.echo(
+                f"  ❌ Correct answer: {'ABCD'[correct_idx]}) {correct_str}\n"
+            )
+            hot_streak = 0
+        elif error_tags == "near_miss":
+            pct_score = int(similarity * 100) if similarity is not None else 0
+            typer.echo(
+                f"  ⚠️  Close ({pct_score}% match) — Expected: {gold_answer}\n"
+            )
+            hot_streak = 0
+        else:
+            typer.echo(f"  ❌ Expected: {gold_answer}\n")
+            hot_streak = 0
+
+        # ── Log attempt + update the review schedule (srs.py) ─────────
+        # Committed per answer.  latency_ms goes on to
+        # srs.interval_days, the hook for TODO(srs-latency).
+        storage.record_attempt(
+            con,
+            vocab_id=item["id"],
+            drill_type=drill_type,
+            prompt=prompt,
+            user_answer=user_answer,
+            is_correct=is_correct,
+            error_tags=error_tags,
+            latency_ms=latency_ms,
+        )
+
+    return res
+
+
+def _print_session_summary(con, res: _SessionResult) -> None:
+    answered = res.answered
+    pct = int(res.n_correct / answered * 100) if answered else 0
+    total_attempts = con.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+    typer.echo(
+        f"── Session complete ─────────────────────\n"
+        f"   Score          : {res.n_correct}/{answered} correct ({pct}%)\n"
+        f"   Total attempts : {total_attempts} (all sessions)\n"
+        f"   Best streak    : {res.best_streak}  🔥\n"
+        f"{_avg_response_line(res.correct_latencies)}"
+    )
 
 
 @app.command("stats")
@@ -1624,6 +1730,7 @@ def focus(
         source_prefix=None,
         seed=seed,
         mode=mode,
+        extra=True,
     )
 
 
@@ -2425,7 +2532,7 @@ def daily(
     ),
 ) -> None:
     """15-question mixed practice session using the latest pipeline source."""
-    practice(db=db, n=15, source=None, source_prefix=None, seed=seed, mode=PracticeMode.mixed)
+    practice(db=db, n=15, source=None, source_prefix=None, seed=seed, mode=PracticeMode.mixed, extra=True)
 
 
 @app.command("drill-articles")
@@ -2443,7 +2550,7 @@ def drill_articles(
     ),
 ) -> None:
     """15-question article-recall drill using the latest pipeline source."""
-    practice(db=db, n=15, source=None, source_prefix=None, seed=seed, mode=PracticeMode.articles)
+    practice(db=db, n=15, source=None, source_prefix=None, seed=seed, mode=PracticeMode.articles, extra=True)
 
 
 @app.command("drill-cloze")
@@ -2461,7 +2568,7 @@ def drill_cloze(
     ),
 ) -> None:
     """10-question cloze (fill-in-the-blank) drill using the latest pipeline source."""
-    practice(db=db, n=10, source=None, source_prefix=None, seed=seed, mode=PracticeMode.cloze)
+    practice(db=db, n=10, source=None, source_prefix=None, seed=seed, mode=PracticeMode.cloze, extra=True)
 
 
 @app.command("drill-mcq")
@@ -2479,7 +2586,7 @@ def drill_mcq(
     ),
 ) -> None:
     """10-question multiple-choice drill using the latest pipeline source."""
-    practice(db=db, n=10, source=None, source_prefix=None, seed=seed, mode=PracticeMode.mcq)
+    practice(db=db, n=10, source=None, source_prefix=None, seed=seed, mode=PracticeMode.mcq, extra=True)
 
 
 @app.command("weekly-report")
