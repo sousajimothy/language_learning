@@ -35,7 +35,7 @@ Paste text copied from the Teams chat with my lecturer. The tool:
 - sorts every line into one kind: word, phrase, sentence, correction (`besitzen --> haben`), definition (`X = Y`), homework/admin, chit-chat, or not German;
 - extracts and cleans up the part worth learning, including fixing typos and capitalisation;
 - flags anything already in the DB;
-- lets me approve or edit each line, then enriches the approved ones with GPT-4o and saves them, tagged with their source.
+- lets me approve or edit each line, then enriches the approved ones with GPT and saves them, tagged with their source.
 
 Code: `german_pipeline/chat_import.py` holds the logic; `pages/9_Chat_Import.py` is the Streamlit page for now.
 

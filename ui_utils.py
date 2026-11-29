@@ -499,3 +499,19 @@ def render_sidebar() -> None:
             except Exception as e:
                 st.error(f"Error: {e}")
 
+    # ── OpenAI settings / connection check ───────────────────────────────────
+    with st.sidebar.expander("🔌 OpenAI"):
+        from german_pipeline import llm
+
+        st.caption(
+            f"Model: `{llm.model_for()}`  \n"
+            f"Agent: `{llm.model_for('agent')}` · Titles: `{llm.model_for('fast')}`  \n"
+            "Change with OPENAI_MODEL / OPENAI_AGENT_MODEL / OPENAI_FAST_MODEL in .env."
+        )
+        if st.button("Check OpenAI connection", key="_sidebar_llm_check",
+                     help="Sends one tiny request (fractions of a cent)."):
+            llm.reset_client()  # pick up a key that was just changed in .env
+            with st.spinner("Checking…"):
+                res = llm.check_connection()
+            (st.success if res["ok"] else st.error)(res["message"])
+

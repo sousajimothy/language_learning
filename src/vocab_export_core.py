@@ -1,32 +1,18 @@
 """
 src.vocab_export_core
 ~~~~~~~~~~~~~~~~~~~~~
-Core functions for GPT-4o vocabulary enrichment.
+Core functions for GPT vocabulary enrichment.
 
 Extracted from src/anki_vocab_export.py so they can be imported by the
 Streamlit app without triggering module-level side effects (file I/O,
 print statements, timestamp generation).
+
+The model and client come from german_pipeline.llm (OPENAI_MODEL in .env).
 """
 
 from __future__ import annotations
 
-import json
-import os
-
-from dotenv import load_dotenv
-from openai import OpenAI
-
-load_dotenv()
-
-_client: OpenAI | None = None
-
-
-def _get_client() -> OpenAI:
-    """Return a lazily-initialised OpenAI client."""
-    global _client
-    if _client is None:
-        _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-    return _client
+from german_pipeline import llm
 
 
 def clean_text(raw_text: str) -> list[str]:
@@ -35,13 +21,13 @@ def clean_text(raw_text: str) -> list[str]:
 
 
 def get_vocabulary_data(phrases_list: list[str]) -> list[dict] | None:
-    """Call GPT-4o to enrich a list of German phrases.
+    """Call the configured OpenAI model to enrich a list of German phrases.
 
     Returns a list of dicts, each with keys:
         ``deutsch``, ``deutsch_mit_artikel``, ``englisch``, ``afrikaans``,
         ``hinweise``
 
-    Returns ``None`` on any error.
+    Raises ``llm.LLMError`` (a ``RuntimeError``) with a readable message on failure.
     """
     system_prompt = """
     You are an expert German language tutor and data processor. The user will provide a list of German phrases or words.
@@ -59,16 +45,12 @@ def get_vocabulary_data(phrases_list: list[str]) -> list[dict] | None:
 
     user_content = "\n".join(phrases_list)
 
+    # llm.complete raises llm.LLMError (a RuntimeError) with a user-facing message.
+    text = llm.complete(system_prompt, user_content, json_mode=True, reasoning_effort="low")
     try:
-        response = _get_client().chat.completions.create(
-            model="gpt-4o",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ],
-            response_format={"type": "json_object"},
-        )
-        response_data = json.loads(response.choices[0].message.content)
-        return response_data["vocabulary"]
-    except Exception as e:
-        raise RuntimeError(f"OpenAI API error: {e}") from e
+        return llm.parse_json(text)["vocabulary"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise llm.LLMError(
+            "The model's reply wasn't the expected vocabulary JSON. Try again, or try another OPENAI_MODEL.",
+            "unknown", f"{e}: {text[:300]}",
+        ) from e
