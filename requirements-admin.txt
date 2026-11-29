@@ -1,0 +1,13 @@
+# Streamlit admin app + CLI in Docker on the Pi (issue #72).  Top-level
+# packages pinned to the versions tested in language_learning_env.
+streamlit==1.55.0
+pandas==2.3.3
+numpy==2.4.2
+pyarrow==23.0.1
+plotly==6.6.0
+openpyxl==3.1.5
+python-docx==1.2.0
+fpdf2==2.8.7
+openai==2.21.0
+python-dotenv==1.2.1
+typer==0.24.1

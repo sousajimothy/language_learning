@@ -44,6 +44,7 @@ from __future__ import annotations
 import csv
 import dataclasses
 import hashlib
+import os
 import random
 import re
 import time
@@ -67,7 +68,8 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-_DEFAULT_DB = Path("output/german.db")
+#: $GERMAN_PIPELINE_DB (set in the Pi's containers, issue #72) or output/german.db.
+_DEFAULT_DB = Path(os.environ.get("GERMAN_PIPELINE_DB") or "output/german.db")
 
 # Glob patterns for file discovery
 _FULL_VOCAB_GLOB          = "*_full_vocab_export.xlsx"   # used by import-latest
@@ -2520,6 +2522,51 @@ def export_pack(
         f"   Anki TSV  → {tsv_path}\n"
         f"   Full CSV  → {csv_path}\n"
     )
+
+
+@app.command("plan")
+def plan_cmd(
+    db: Path = typer.Option(_DEFAULT_DB, "--db", help="Path to the SQLite database file.",
+                            show_default=True),
+    source: Optional[str] = typer.Option(None, "--source", help="Exact source, e.g. 'word_trees'."),
+    source_prefix: Optional[str] = typer.Option(None, "--source-prefix",
+                                                help="Source prefix, e.g. 'pipeline:'."),
+) -> None:
+    """Show today's plan without practising: done, left and the next days.
+
+    Same plan as ``practice``, the Practice page and ``GET /queue``.
+    """
+    if source and source_prefix:
+        typer.echo("❌ --source and --source-prefix are mutually exclusive.", err=True)
+        raise typer.Exit(code=1)
+    if not db.exists():
+        typer.echo(f"❌ DB not found: {db}  (run `python cli.py init` first)", err=True)
+        raise typer.Exit(code=1)
+    con = storage.connect(db)
+    try:
+        storage.init_db(con)
+        plan = daily_plan.today_plan(con, source=source, source_prefix=source_prefix)
+    finally:
+        con.close()
+
+    label = _plan_label(source, source_prefix)
+    typer.echo(f"{label[0].upper() + label[1:]} · {plan.today:%a %d %b %Y}")
+    typer.echo(f"  Reviews:   {plan.reviews_done} done · {plan.reviews_left} left "
+               f"(daily goal {plan.goal})")
+    typer.echo(f"  New words: {plan.new_done} done · {plan.new_left} left "
+               f"(up to {plan.new_cap} today)")
+    if plan.welcome_back and plan.warm_up_ids:
+        typer.echo(f"  Welcome back: today starts with {len(plan.warm_up_ids)} words you "
+                   "know well, and no new words.")
+    if plan.done_for_today:
+        typer.echo("  🎉 Done for today. Anything more is a bonus (`practice --extra`).")
+    else:
+        typer.echo(f"  {plan.remaining} to go: `python cli.py practice`")
+    if plan.waiting:
+        typer.echo(f"  Ready beyond today: {plan.waiting}, spread over the next days.")
+    upcoming = [(d, n) for d, n in plan.forecast if d > plan.today]
+    if upcoming:
+        typer.echo("  Next days: " + " · ".join(f"{d:%a} {n}" for d, n in upcoming))
 
 
 @app.command("daily")

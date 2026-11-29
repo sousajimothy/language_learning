@@ -64,3 +64,21 @@ def test_backup_timers_persist_across_reboots():
     for name in ("german-practice-backup.timer", "german-practice-backup-pull.timer"):
         text = (ROOT / "deploy" / "pi" / name).read_text(encoding="utf-8")
         assert "Persistent=true" in text and "WantedBy=timers.target" in text
+
+
+def test_admin_image_is_pinned_and_never_copies_secrets():
+    reqs = [l.split("#")[0].strip() for l in (ROOT / "requirements-admin.txt").read_text().splitlines()]
+    reqs = [r for r in reqs if r]
+    assert reqs and all("==" in r for r in reqs)
+    docker = (ROOT / "Dockerfile.admin").read_text(encoding="utf-8")
+    copies = re.findall(r"^COPY (.+)$", docker, flags=re.M)
+    assert copies and not any(".env" in c or "output" in c or "data/" in c for c in copies)
+    assert "USER 1000:1000" in docker and "HEALTHCHECK" in docker
+
+
+def test_the_key_reaches_only_the_admin_service_at_run_time():
+    text = _compose()
+    api, admin = text.split("\n  admin:\n")
+    assert "env_file" not in api
+    assert re.search(r"env_file:\s*\n\s*- path: \.env\s*\n\s*required: false", admin)
+    assert "OPENAI" not in text

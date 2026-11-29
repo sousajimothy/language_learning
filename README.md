@@ -44,6 +44,21 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for where this is heading (one phone-firs
 
 ---
 
+## How it runs
+
+The Raspberry Pi `pi5-homelab-01` is the home of the app and of the one database that receives answers ([docs/PI_HOSTING.md](docs/PI_HOSTING.md)):
+
+| What | Where | How |
+|---|---|---|
+| Daily practice | Phone | The phone app from the Pi's API, over Tailscale |
+| Admin: imports, stats, Practice, Chat Import, AI agent | Streamlit on the Pi | Open it in the PC's browser over Tailscale; it uses the same DB as the phone, so answers given on the phone show up in Stats |
+| CLI (`plan`, `practice`, `stats`, imports) | In the Pi's admin container | `ssh -t pi5a "docker exec -it german-practice-admin-1 python cli.py plan"` |
+| Development | PC | Code, tests, and running the apps against a *copy* of the DB; deploy with `scripts/deploy_pi.py` |
+
+From the move of the real DB to the Pi (issue #71), the PC no longer serves the app and never writes to the Pi's DB. Never open the Pi's `german.db` over a network share: SQLite needs local file locks. The rest of this README describes running everything locally for development.
+
+---
+
 ## Setup
 
 **Requirements:** [micromamba](https://mamba.readthedocs.io/en/latest/installation/micromamba-installation.html) and an OpenAI API key.
@@ -135,7 +150,7 @@ curl -X POST http://127.0.0.1:8000/answers -H "Content-Type: application/json" \
 
 ### Running on the Raspberry Pi (Docker)
 
-The API and the phone app also run as a Docker Compose stack on a Raspberry Pi (`Dockerfile`, `compose.yaml`), bound to `127.0.0.1:8010` with the DB in a mounted data folder. A nightly snapshot (SQLite online backup, integrity-checked, kept 14 days) is copied to a second Pi (`scripts/db_backup.py`, `deploy/pi/`). After a merge, `micromamba run -n language_learning_env python scripts/deploy_pi.py` updates the Pi to the latest `main` (fast-forward only, snapshot first, smoke-checked). Setup, updating, start/stop, logs, settings, backups and restore: [docs/PI_HOSTING.md](docs/PI_HOSTING.md).
+The API and the phone app also run as a Docker Compose stack on a Raspberry Pi (`Dockerfile`, `compose.yaml`), bound to `127.0.0.1:8010` with the DB in a mounted data folder. The Streamlit admin app and the CLI run in a second service (`Dockerfile.admin`, `127.0.0.1:8011`) against the same DB; both honour `GERMAN_PIPELINE_DB`. A nightly snapshot (SQLite online backup, integrity-checked, kept 14 days) is copied to a second Pi (`scripts/db_backup.py`, `deploy/pi/`). After a merge, `micromamba run -n language_learning_env python scripts/deploy_pi.py` updates the Pi to the latest `main` (fast-forward only, snapshot first, smoke-checked). Setup, updating, start/stop, logs, settings, backups and restore: [docs/PI_HOSTING.md](docs/PI_HOSTING.md).
 
 ### Phone app (PWA)
 

@@ -7,10 +7,11 @@ The practice API and the phone app run all the time on a Raspberry Pi in Docker 
 | Pi | `pi5-homelab-01` (arm64, Raspberry Pi OS) |
 | Checkout | `~/language_learning` (a clone of `main`; no local edits) |
 | Data folder | `~/language_learning-data/` (holds `german.db`; mounted at `/data` in the container) |
-| API + phone app | `127.0.0.1:8010` on the Pi only |
-| Files | `Dockerfile`, `compose.yaml`, `.dockerignore`, `requirements-api.txt` at the repo root |
+| API + phone app | service `api`, `127.0.0.1:8010` on the Pi only |
+| Streamlit admin + CLI | service `admin`, `127.0.0.1:8011` on the Pi only (issue #72) |
+| Files | `Dockerfile`, `Dockerfile.admin`, `compose.yaml`, `.dockerignore`, `requirements-api.txt`, `requirements-admin.txt` at the repo root |
 
-The image holds only the engine (`german_pipeline/`) and the phone app (`phone_app/`), with pinned dependencies from `requirements-api.txt`. No secrets and no database go into the image: `.dockerignore` is an allow-list.
+The API image holds only the engine (`german_pipeline/`) and the phone app (`phone_app/`); the admin image adds the Streamlit app (`app.py`, `pages/`, `ui_utils.py`, `src/`), `cli.py` and `word_trees/data.js`. Dependencies are pinned. No secrets and no database go into the images: `.dockerignore` is an allow-list, and the OpenAI key reaches the admin container only at run time.
 
 ## First-time setup
 
@@ -41,15 +42,18 @@ The first build takes about a minute on a Pi 5. The API refuses to start if `ger
 
 ### Settings
 
-All settings have defaults, so no `.env` is needed for the API. To change one, set it in the environment or in a `.env` file next to `compose.yaml` on the Pi (never committed, never printed):
+All settings have defaults, so no `.env` is needed for the API. To change one, set it in the environment or in a `.env` file next to `compose.yaml` on the Pi (`~/language_learning/.env`, gitignored, never committed, never printed):
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `LL_DATA_DIR` | `../language_learning-data` | Folder holding `german.db` (next to the checkout, so `git clean` never touches it) |
 | `LL_API_PORT` | `8010` | Localhost port of the API |
+| `LL_ADMIN_PORT` | `8011` | Localhost port of Streamlit |
 | `LL_UID` / `LL_GID` | `1000` | Owner of the data folder (`id -u` / `id -g`) |
 | `LL_TZ` | `Africa/Johannesburg` | The learner's time zone ("today" in the daily plan and due dates) |
 | `GIT_COMMIT` | `unknown` | Commit shown by `/health` |
+
+The same `.env` also holds the admin app's OpenAI settings, as on the PC: `OPENAI_API_KEY` (needed only for Vocab Export enrichment, Chat Import, the AI agent and word-tree audio), optionally `OPENAI_MODEL`, `OPENAI_AGENT_MODEL`, `OPENAI_FAST_MODEL`, `CHAT_TUTOR_NAME`, `CHAT_MY_NAME`. Compose passes the whole file to the `admin` container only (`env_file`, optional). Create it yourself on the Pi with `chmod 600`; after changing it, run `docker compose up -d admin` to recreate the container. Without a key the app works and those pages say the key is missing.
 
 ## Updating the Pi (one command from the PC)
 
@@ -63,10 +67,10 @@ It connects to `pi5a` over SSH and:
 
 1. checks that the Pi's checkout is on `main` with no local changes;
 2. fetches `origin/main` and continues only if it is a fast-forward;
-3. takes a DB snapshot (`db_backup.py backup`) and tags the running image as `german-practice-api:rollback`;
-4. pulls with `--ff-only` and builds while the old container keeps serving;
+3. takes a DB snapshot (`db_backup.py backup`) and tags the running images as `german-practice-api:rollback` and `german-practice-admin:rollback`;
+4. pulls with `--ff-only` and builds while the old containers keep serving;
 5. recreates the stack;
-6. smoke-checks on the Pi that `/health` reports the new commit, the container is `healthy`, and `/app/` and `/queue` answer 200.
+6. smoke-checks on the Pi that `/health` reports the new commit, both containers are `healthy`, `/app/` and `/queue` answer 200, and Streamlit's `/_stcore/health` answers 200.
 
 It ends with `Live on pi5a: <commit> <subject>` and exit code 0, and appends a line to `~/language_learning-deploy.log` on the Pi. It prints commit ids, step results and file names only, never `.env` values or DB contents.
 
@@ -81,12 +85,12 @@ It ends with `Live on pi5a: <commit> <subject>` and exit code 0, and appends a l
 Rolling back after exit 4 (the command is printed with the right commit):
 
 ```bash
-ssh pi5a "cd ~/language_learning && git reset -q --hard <previous> && docker tag german-practice-api:rollback german-practice-api:latest && GIT_COMMIT=<previous> docker compose up -d --no-build"
+ssh pi5a "cd ~/language_learning && git reset -q --hard <previous> && docker tag german-practice-api:rollback german-practice-api:latest; docker tag german-practice-admin:rollback german-practice-admin:latest; GIT_COMMIT=<previous> docker compose up -d --no-build"
 ```
 
 If the new version changed the database schema, also restore the pre-deploy snapshot that the output names (see Restore below).
 
-Options: `--rebuild` rebuilds and recreates even when the Pi is already up to date; `--no-backup` skips the snapshot; `--host`, `--repo`, `--port` for another Pi; `--health-wait` (default 90 s). Local changes on the Pi are never overwritten: inspect them there (`git -C ~/language_learning status`) and remove them deliberately.
+Options: `--rebuild` rebuilds and recreates even when the Pi is already up to date; `--no-backup` skips the snapshot; `--host`, `--repo`, `--port`, `--admin-port` for another Pi; `--health-wait` (default 90 s). Local changes on the Pi are never overwritten: inspect them there (`git -C ~/language_learning status`) and remove them deliberately.
 
 The second Pi's checkout (backup pull code) is not touched; update it by hand after a change to `german_pipeline/backup.py` (see Backups).
 
@@ -115,6 +119,42 @@ To use the app from the PC without publishing it, open an SSH tunnel and browse 
 ```bash
 ssh -N -L 8010:127.0.0.1:8010 pi5a
 ```
+
+## Streamlit admin and CLI on the Pi
+
+The `admin` service runs the Streamlit app (Home, Import, Practice, Stats, Report, Export Pack, AI Agent, Chat Import, …) against the same `/data/german.db` as the API, so an answer given on the phone shows up in Stats. It starts with the stack (`docker compose up -d`), restarts unless stopped, and has a health check on Streamlit's `/_stcore/health`.
+
+- **Open it:** from the PC's browser over Tailscale (see "Publishing over Tailscale" below), or without publishing through an SSH tunnel: `ssh -N -L 8011:127.0.0.1:8011 pi5a`, then http://localhost:8011/.
+- **Uploads:** the Import page's file upload works from the PC's browser; the file is parsed from a temporary file in the container's `/tmp` (in memory), deleted right after, and its rows go into the DB. "Quick import (latest output/ XLSX)" has no `output/` folder on the Pi; use the upload tab.
+- **OpenAI key:** from `~/language_learning/.env` on the Pi (see Settings). Without it, the pages that need it say so.
+- **Shared DB:** both services open the one SQLite file on the Pi's own disk. A write waits up to 15 s for a reader (`storage.BUSY_TIMEOUT_S`) instead of failing with "database is locked".
+
+The CLI runs inside the admin container (same DB, same Python, no setup on the Pi). From the PC:
+
+```powershell
+ssh -t pi5a "docker exec -it german-practice-admin-1 python cli.py plan"
+ssh -t pi5a "docker exec -it german-practice-admin-1 python cli.py practice"
+ssh -t pi5a "docker exec -it german-practice-admin-1 python cli.py stats"
+```
+
+`plan` shows today's plan (done, left, the next days) without practising; `practice` asks today's plan (`--extra` for more). Any other command works the same way (`python cli.py --help`).
+
+## Publishing over Tailscale
+
+Both services listen on `127.0.0.1` only. They are published with Tailscale Serve (HTTPS, tailnet only), never Funnel. Port 8443 on this Pi belongs to the Garmin bridge; leave it alone.
+
+| Service | Tailscale Serve | Reached from |
+|---|---|---|
+| Streamlit admin | `https://pi5-homelab-01.<tailnet>.ts.net:8445/` → `127.0.0.1:8011` | The PC's browser |
+| Phone app + API | `https://pi5-homelab-01.<tailnet>.ts.net:8444/` → `127.0.0.1:8010` (issue #71) | The phone |
+
+```bash
+sudo tailscale serve --bg --https=8445 http://127.0.0.1:8011    # admin
+tailscale serve status                                           # every entry must say "tailnet only"
+sudo tailscale serve --https=8445 off                            # unpublish
+```
+
+Serve settings survive reboots. Who may reach which port is decided by the tailnet policy in the Tailscale admin console (the owner's change, not done from here).
 
 ## How it behaves
 
