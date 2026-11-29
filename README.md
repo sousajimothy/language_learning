@@ -55,7 +55,7 @@ The Raspberry Pi `pi5-homelab-01` is the home of the app and of the one database
 | CLI (`plan`, `practice`, `stats`, imports) | In the Pi's admin container | `ssh -t pi5a "docker exec -it german-practice-admin-1 python cli.py plan"` |
 | Development | PC | Code, tests, and running the apps against a *copy* of the DB; deploy with `scripts/deploy_pi.py` |
 
-From the move of the real DB to the Pi (issue #71), the PC no longer serves the app and never writes to the Pi's DB. Never open the Pi's `german.db` over a network share: SQLite needs local file locks. The rest of this README describes running everything locally for development.
+Since 2026-11-29 (issue #71) the PC no longer serves the app and never writes to the Pi's DB; its `output/german.db` is a read-only archive of the DB at the time of the move. Never open the Pi's `german.db` over a network share: SQLite needs local file locks. The rest of this README describes running everything locally for development.
 
 ---
 
@@ -156,7 +156,7 @@ The API and the phone app also run as a Docker Compose stack on a Raspberry Pi (
 
 The API also serves a phone-first web app at http://127.0.0.1:8000/ (`phone_app/`: plain HTML/CSS/JS, no build step, same style as `word_trees/`). It runs today's plan as a session: multiple-choice and typed questions, instant feedback with the right answer, typo/umlaut notes and an example sentence, then "done for today" with an optional "keep going" round. Light and dark mode follow the phone, with a toggle in the top bar. All scheduling and grading happen in the engine through `/queue` and `/answers`.
 
-It can be installed to the home screen (manifest + a service worker that caches the app shell). Browsers only allow that on `https://` or `localhost`, so reaching it from the phone needs HTTPS (e.g. `tailscale serve`, issue #34); over plain `http://` on a LAN address the app works in the browser but can't be installed. App icons are drawn by `python scripts/make_phone_icons.py`.
+It can be installed to the home screen (manifest + a service worker that caches the app shell). Browsers only allow that on `https://` or `localhost`, so the phone uses the Pi's Tailscale Serve address (HTTPS, see [docs/PI_HOSTING.md](docs/PI_HOSTING.md)); over plain `http://` on a LAN address the app works in the browser but can't be installed. App icons are drawn by `python scripts/make_phone_icons.py`.
 
 ---
 

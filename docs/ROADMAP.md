@@ -25,7 +25,7 @@ The goal is a single app for learning German that works on a phone. It should br
 - **API:** a small FastAPI layer over the engine (M3).
 - **Phone UI:** a phone-first web app that can be installed on the home screen (a PWA), growing out of the `word_trees/` front-end code.
 - **Desktop and admin:** the Streamlit app stays for imports, stats and the AI agent until the phone app replaces those pages.
-- **Access from the phone:** the app runs on the home PC and the phone reaches it over Tailscale. That's free and private, but it only works while the PC is on. Cloud hosting can wait until it's needed.
+- **Access from the phone:** the app and the one database run all the time on a Raspberry Pi at home (`pi5-homelab-01`, Docker Compose), and the phone reaches it over Tailscale (HTTPS, tailnet only). That's free and private and works with the PC off. The Streamlit admin runs on the same Pi against the same DB; the PC is a browser and the development machine. Setup: [PI_HOSTING.md](PI_HOSTING.md). Cloud hosting can wait until it's needed.
 
 ## Milestones
 
@@ -61,6 +61,6 @@ Code: `german_pipeline/chat_import.py` holds the logic; `pages/9_Chat_Import.py`
 
 ## Decisions so far (2026-11-28)
 - Platform: a PWA with a Python API, keeping the existing engine and SQLite.
-- Phone access in the first version: home PC plus Tailscale.
+- Phone access in the first version: home PC plus Tailscale. *Replaced on 2026-11-29 (epic #67):* the Raspberry Pi is the home of the app and of the database, backed up nightly to a second Pi; the PC no longer serves the app.
 - Chat input: paste copied text. Screenshots and Graph API sync aren't planned for now.
 - First milestone: smart chat import.

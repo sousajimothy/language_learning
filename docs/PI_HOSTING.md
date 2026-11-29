@@ -13,6 +13,8 @@ The practice API and the phone app run all the time on a Raspberry Pi in Docker 
 
 The API image holds only the engine (`german_pipeline/`) and the phone app (`phone_app/`); the admin image adds the Streamlit app (`app.py`, `pages/`, `ui_utils.py`, `src/`), `cli.py` and `word_trees/data.js`. Dependencies are pinned. No secrets and no database go into the images: `.dockerignore` is an allow-list, and the OpenAI key reaches the admin container only at run time.
 
+**Live since 2026-11-29 (issue #71):** the real DB was moved from the PC (final backup `output/backups/german_2026-11-29_20-18-37_before-pi-move.db` on the PC; answer and review counts matched on both sides). The PC no longer runs the API, its Tailscale Serve share is removed, and its `output/german.db` is a read-only archive. Files from the test runs before the move are in `~/language_learning-testcopy/` on both Pis and can be deleted.
+
 ## First-time setup
 
 On the Pi (Docker and the Compose plugin already installed, user in the `docker` group):
@@ -146,9 +148,12 @@ Both services listen on `127.0.0.1` only. They are published with Tailscale Serv
 | Service | Tailscale Serve | Reached from |
 |---|---|---|
 | Streamlit admin | `https://pi5-homelab-01.<tailnet>.ts.net:8445/` → `127.0.0.1:8011` | The PC's browser |
-| Phone app + API | `https://pi5-homelab-01.<tailnet>.ts.net:8444/` → `127.0.0.1:8010` (issue #71) | The phone |
+| Phone app + API | `https://pi5-homelab-01.<tailnet>.ts.net:8444/` → `127.0.0.1:8010` | The phone (installed to its home screen) |
+
+The tailnet policy has a rule that lets only the phone reach pi5-homelab-01 on TCP 8444.
 
 ```bash
+sudo tailscale serve --bg --https=8444 http://127.0.0.1:8010    # phone app + API
 sudo tailscale serve --bg --https=8445 http://127.0.0.1:8011    # admin
 tailscale serve status                                           # every entry must say "tailnet only"
 sudo tailscale serve --https=8445 off                            # unpublish
@@ -158,7 +163,7 @@ Serve settings survive reboots. Who may reach which port is decided by the tailn
 
 ## How it behaves
 
-- **Network:** the port is published on `127.0.0.1` only; nothing listens on the LAN or the Tailscale interface. The phone reaches it through `tailscale serve` (HTTPS, tailnet only, issue #71). Never use Funnel.
+- **Network:** the port is published on `127.0.0.1` only; nothing listens on the LAN or the Tailscale interface. The phone reaches it through `tailscale serve` (HTTPS, tailnet only). Never use Funnel.
 - **Restarts:** `restart: unless-stopped`, and Docker starts on boot, so the stack comes back after a Pi reboot unless it was stopped by hand.
 - **Health:** the image has a health check on `/health`. `/health` returns 503 when the DB is missing or unreadable, so `docker compose ps` shows `unhealthy`.
 - **Data:** the DB lives only in the data folder. Rebuilding or recreating the container keeps every answer.
