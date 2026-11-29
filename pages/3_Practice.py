@@ -3,6 +3,11 @@ pages/3_Practice.py — Interactive drill session.
 
 State machine phases: "config" → "question" → "answer" → "summary"
 All session state keys are prefixed with "practice_".
+
+The config phase leads with today's plan (issue #59, ``german_pipeline.daily``):
+at most the daily goal of reviews plus a few new items, a warm-up after a
+break, and a "done for today" state.  Extra practice ("keep going") is
+optional and uses the session options below it.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import drills, latency, srs, storage
+from german_pipeline import daily, drills, latency, srs, storage
 from german_pipeline import grade as grade_module
 from ui_utils import (
     MODE_ALLOWED_TYPES,
@@ -228,6 +233,22 @@ div[data-testid="stRadio"] div[role="radiogroup"] label:hover {
     margin-top: 0.6rem;
 }
 
+/* ── Today's plan (issue #59) ─────────────────────────────── */
+.plan-note {
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    margin: 0.25rem 0 0.75rem;
+    font-size: 0.92rem;
+    line-height: 1.45;
+    background: rgba(49,130,206,0.08);
+    border: 1px solid rgba(49,130,206,0.22);
+}
+.plan-note.done {
+    background: rgba(72,187,120,0.10);
+    border-color: rgba(72,187,120,0.30);
+}
+.plan-note b { font-weight: 700; }
+
 /* ── Stat card (summary row) ──────────────────────────────── */
 .stat-card-sm {
     background: var(--secondary-background-color);
@@ -262,6 +283,75 @@ def _reset_practice() -> None:
     for key in list(st.session_state.keys()):
         if key.startswith("practice_"):
             del st.session_state[key]
+
+
+def _pick_drill(item: dict, items: list[dict], rng: random.Random, allowed):
+    """Today's plan never skips an item (falls back to any drill type);
+    extra sessions skip items that fit no drill of the mode."""
+    if st.session_state.get("practice_kind") == "plan":
+        return drills.pick_plan_drill(item, items, rng, allowed)
+    return drills.pick_drill_with_pool(item, items, rng, allowed)
+
+
+def _start_session(items: list[dict], *, kind: str, mode: str, n: int,
+                   seed, welcome_back: bool = False) -> None:
+    """Pick the first drill and switch to the question phase."""
+    rng = random.Random(seed)
+    allowed_types = MODE_ALLOWED_TYPES[mode]
+    st.session_state["practice_kind"] = kind
+    first_drill = first_item = None
+    first_idx = 0
+    for idx, item in enumerate(items):
+        result = _pick_drill(item, items, rng, allowed_types)
+        if result is not None:
+            first_drill, first_item, first_idx = result, item, idx
+            break
+    if first_drill is None:
+        st.warning(f"No items eligible for mode '{mode}'. "
+                   "Try 'mixed' or import more vocabulary.")
+        st.stop()
+    st.session_state.update({
+        "practice_phase":         "question",
+        "practice_kind":          kind,
+        "practice_welcome_back":  welcome_back,
+        "practice_mode":          mode,
+        "practice_n":             min(n, len(items)) if kind == "plan" else n,
+        "practice_items":         items,
+        "practice_rng":           rng,
+        "practice_allowed":       allowed_types,
+        "practice_q_num":         0,
+        "practice_item_idx":      first_idx,
+        "practice_current_item":  first_item,
+        "practice_current_drill": first_drill,
+        "practice_n_correct":     0,
+        "practice_correct_latencies": [],
+        "practice_attempt_log":   [],
+        "practice_t_start":       time.perf_counter(),
+    })
+    st.rerun()
+
+
+def _plan_html(plan: daily.TodayPlan) -> str:
+    """Today's plan in friendly words (no backlog size, no 'overdue')."""
+    if plan.done_for_today:
+        done = plan.done_today
+        return ('<div class="plan-note done">🎉 <b>Done for today.</b> '
+                f'You practised {done} item{"s" if done != 1 else ""} today. '
+                'Anything more is a bonus — keep going below if you feel like it.</div>')
+    parts = []
+    if plan.reviews_left:
+        parts.append(f'{plan.reviews_left} to review')
+    if plan.new_left:
+        parts.append(f'{plan.new_left} new')
+    html = ''
+    if plan.welcome_back and not plan.done_today:
+        html += ('<div class="plan-note">👋 <b>Welcome back!</b> Today starts with a few words '
+                 'you know well, and no new words — just a gentle restart. '
+                 'The rest is spread over the next days.</div>')
+    started = f' · {plan.done_today} done so far' if plan.done_today else ''
+    html += (f'<div class="plan-note"><b>Today’s plan:</b> {" · ".join(parts)}'
+             f'{started}.</div>')
+    return html
 
 
 def _drill_badge_html(drill_type: str) -> str:
@@ -307,6 +397,40 @@ if phase == "config":
     st.markdown("## 🎓 Practice")
     st.markdown('<div class="phase-badge" style="margin-bottom:0.75rem;display:inline-block;">Session Setup</div>', unsafe_allow_html=True)
 
+    # ── Today's plan (issue #59) ──────────────────────────────────────
+    con = open_db(db_path)
+    try:
+        plan = daily.today_plan(con)   # all sources, same as Home and the API
+        settings = daily.get_settings(con)
+    finally:
+        con.close()
+
+    with st.container(border=True):
+        st.markdown('<div class="section-lbl">Today’s Plan</div>', unsafe_allow_html=True)
+        st.markdown(_plan_html(plan), unsafe_allow_html=True)
+        if plan.planned_today:
+            st.progress(min(1.0, plan.done_today / plan.planned_today),
+                        text=f"{plan.done_today} of {plan.planned_today} done today")
+        with st.expander("Daily goal"):
+            g1, g2 = st.columns(2)
+            new_goal = g1.number_input(
+                "Reviews per day", min_value=daily.GOAL_RANGE[0], max_value=daily.GOAL_RANGE[1],
+                value=settings.goal, step=5,
+                help="Today's plan shows at most this many reviews, most at-risk first. "
+                     "Anything else waits for the next days.")
+            new_cap = g2.number_input(
+                "New words per day", min_value=daily.NEW_PER_DAY_RANGE[0],
+                max_value=daily.NEW_PER_DAY_RANGE[1], value=settings.new_per_day, step=5,
+                help="New words added to today's plan (none on the first day back after a break).")
+            if st.button("Save daily goal",
+                         disabled=(new_goal, new_cap) == (settings.goal, settings.new_per_day)):
+                con = open_db(db_path)
+                try:
+                    daily.set_settings(con, goal=int(new_goal), new_per_day=int(new_cap))
+                finally:
+                    con.close()
+                st.rerun()
+
     with st.container(border=True):
         # ── Drill mode ────────────────────────────────────────────────
         st.markdown('<div class="section-lbl">Drill Mode</div>', unsafe_allow_html=True)
@@ -327,8 +451,8 @@ if phase == "config":
                 unsafe_allow_html=True,
             )
 
-        # ── Session options ───────────────────────────────────────────
-        st.markdown('<div class="section-lbl">Session Options</div>', unsafe_allow_html=True)
+        # ── Session options (extra practice) ──────────────────────────
+        st.markdown('<div class="section-lbl">Extra Practice Options</div>', unsafe_allow_html=True)
 
         con = open_db(db_path)
         try:
@@ -352,9 +476,25 @@ if phase == "config":
 
         st.markdown('<div style="height:0.25rem"></div>', unsafe_allow_html=True)
 
-    # ── Launch button ─────────────────────────────────────────────────
+    # ── Launch buttons ────────────────────────────────────────────────
     st.markdown('<div style="height:0.25rem"></div>', unsafe_allow_html=True)
-    if st.button("Launch Session →", type="primary", use_container_width=True):
+    if not plan.done_for_today:
+        n_left = plan.remaining
+        if st.button(f"Start today’s plan →  ({n_left} item{'s' if n_left != 1 else ''})",
+                     type="primary", use_container_width=True):
+            con = open_db(db_path)
+            try:
+                plan = daily.today_plan(con)
+                plan_items = daily.plan_items(con, plan)
+            finally:
+                con.close()
+            seed = int(seed_input) if seed_input != 0 else None
+            _start_session(plan_items, kind="plan", mode=mode or "mixed",
+                           n=len(plan_items), seed=seed, welcome_back=plan.welcome_back)
+    extra_label = "Keep going →" if plan.done_for_today else "Extra practice instead →"
+    if st.button(extra_label, type="primary" if plan.done_for_today else "secondary",
+                 use_container_width=True,
+                 help="Optional: ready and weak items beyond today's plan, with the options above."):
         con = open_db(db_path)
         try:
             if source_choice == "Auto (latest pipeline)":
@@ -392,43 +532,7 @@ if phase == "config":
             st.warning("No vocab items found for the given filter. Import some vocabulary first.")
             st.stop()
 
-        rng          = random.Random(seed)
-        allowed_types = MODE_ALLOWED_TYPES[chosen_mode]
-
-        first_drill = first_item = None
-        first_idx = 0
-        for idx, item in enumerate(items):
-            result = drills.pick_drill_with_pool(item, items, rng, allowed_types)
-            if result is not None:
-                first_drill = result
-                first_item  = item
-                first_idx   = idx
-                break
-
-        if first_drill is None:
-            st.warning(
-                f"No items eligible for mode '{chosen_mode}'. "
-                "Try 'mixed' or import more vocabulary."
-            )
-            st.stop()
-
-        st.session_state.update({
-            "practice_phase":         "question",
-            "practice_mode":          chosen_mode,
-            "practice_n":             n_questions,
-            "practice_items":         items,
-            "practice_rng":           rng,
-            "practice_allowed":       allowed_types,
-            "practice_q_num":         0,
-            "practice_item_idx":      first_idx,
-            "practice_current_item":  first_item,
-            "practice_current_drill": first_drill,
-            "practice_n_correct":     0,
-            "practice_correct_latencies": [],
-            "practice_attempt_log":   [],
-            "practice_t_start":       time.perf_counter(),
-        })
-        st.rerun()
+        _start_session(items, kind="extra", mode=chosen_mode, n=n_questions, seed=seed)
 
 
 # ============================================================
@@ -653,7 +757,7 @@ elif phase == "answer":
     if res.get("srs_due") is not None:
         review_html = (
             f'<div class="result-detail">'
-            f'{"Due review · " if res.get("was_due") else ""}'
+            f'{"Review · " if res.get("was_due") else ""}'
             f'{srs.next_review_label(res["srs_box"], res["srs_due"])}</div>'
         )
 
@@ -685,7 +789,7 @@ elif phase == "answer":
             next_drill = next_item = None
             next_idx   = current_idx
             for idx in range(current_idx + 1, len(items)):
-                result = drills.pick_drill_with_pool(items[idx], items, rng, allowed)
+                result = _pick_drill(items[idx], items, rng, allowed)
                 if result is not None:
                     next_drill = result
                     next_item  = items[idx]
@@ -720,13 +824,13 @@ elif phase == "summary":
     log       = st.session_state["practice_attempt_log"]
     n_wrong   = q_num - n_correct
 
-    # Colour the accuracy %
+    # Colour the accuracy % (no red: a hard session is not a failure, #59)
     if pct >= 80:
         pct_color = "#68D391"
     elif pct >= 55:
         pct_color = "#ECC94B"
     else:
-        pct_color = "#FC8181"
+        pct_color = "#63B3ED"
 
     mode_icon, mode_name, _ = MODE_META.get(mode, ("🎲", mode, ""))
 
@@ -744,6 +848,30 @@ elif phase == "summary":
   </div>
 </div>
 """, unsafe_allow_html=True)
+
+    # ── Today's plan (issue #59) ──────────────────────────────────────
+    kind = st.session_state.get("practice_kind")
+    plan_after = None
+    if kind == "plan":
+        con = open_db(db_path)
+        try:
+            plan_after = daily.today_plan(con)
+        finally:
+            con.close()
+        notes = []
+        if st.session_state.get("practice_welcome_back") and q_num:
+            notes.append(f'👋 <b>Welcome back!</b> You still remembered {n_correct} of {q_num}.')
+        if plan_after.done_for_today:
+            notes.append('🎉 <b>Done for today.</b> Anything more is a bonus.')
+        else:
+            left = plan_after.remaining
+            notes.append(f'{left} item{"s" if left != 1 else ""} left in today’s plan — '
+                         'whenever you like.')
+        st.markdown(
+            f'<div class="plan-note{" done" if plan_after.done_for_today else ""}">'
+            + "<br>".join(notes) + '</div>',
+            unsafe_allow_html=True,
+        )
 
     # ── Metric row ────────────────────────────────────────────────────
     # Avg response over correct answers; shown from 3 correct answers up (#15)
@@ -828,7 +956,11 @@ elif phase == "summary":
     # ── Actions ───────────────────────────────────────────────────────
     st.markdown('<div style="height:0.25rem"></div>', unsafe_allow_html=True)
     col_new, col_home = st.columns(2)
-    if col_new.button("↺  New Session", type="primary", use_container_width=True):
+    if plan_after is not None:
+        new_label = "Keep going →" if plan_after.done_for_today else "Continue today’s plan →"
+    else:
+        new_label = "↺  New Session"
+    if col_new.button(new_label, type="primary", use_container_width=True):
         _reset_practice()
         st.rerun()
     if col_home.button("🏠  Go to Home", use_container_width=True):

@@ -190,12 +190,21 @@ CREATE INDEX IF NOT EXISTS idx_review_state_due
     ON review_state(due_date);
 """
 
+# Small key/value store for user settings, e.g. the daily review goal and
+# new-item cap (german_pipeline.daily, issue #59).
+DDL_SETTINGS = """
+CREATE TABLE IF NOT EXISTS settings (
+    key     TEXT PRIMARY KEY,
+    value   TEXT NOT NULL
+);
+"""
+
 _ALL_DDL = [
     _DDL_VOCAB_ITEMS, _DDL_EXAMPLES, _DDL_ATTEMPTS,
     _DDL_IMPORTS, _DDL_IMPORTS_IDX_HASH, _DDL_IMPORTS_IDX_PATH,
     _DDL_CONVERSATIONS, _DDL_CHAT_MESSAGES,
     _DDL_CHAT_MESSAGES_IDX, _DDL_CHAT_UPDATE_TRIGGER,
-    _DDL_REVIEW_STATE, _DDL_REVIEW_STATE_IDX_DUE,
+    _DDL_REVIEW_STATE, _DDL_REVIEW_STATE_IDX_DUE, DDL_SETTINGS,
 ]
 
 #: Schema version stored in ``PRAGMA user_version``.  Bump it and add a step
