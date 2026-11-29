@@ -70,6 +70,10 @@ All OpenAI calls go through `german_pipeline/llm.py`, which reads the model from
 | `OPENAI_MODEL` | Vocab Export enrichment, Chat Import sorting | `gpt-6-luna` |
 | `OPENAI_AGENT_MODEL` | AI Agent (tools + streaming) | `OPENAI_MODEL` |
 | `OPENAI_FAST_MODEL` | tiny jobs (conversation titles) | `OPENAI_MODEL` |
+| `OPENAI_TTS_MODEL` | word-tree audio (`cli.py word-tree-audio`) | `gpt-4o-mini-tts` |
+| `OPENAI_TTS_VOICE` | voice for that audio | `marin` |
+
+`gpt-4o-mini-tts` shuts down on 2027-01-06. OpenAI's replacement (`gpt-realtime-2.1-mini`) only works through the Realtime API, so after that date new word-tree audio needs a different TTS model or service. Audio that has already been generated keeps working.
 
 `gpt-4o`, `gpt-4o-mini` and `gpt-4.1` shut down on 2027-01-14. OpenAI lists `gpt-6-luna` as their replacement. If a model rejects a parameter (e.g. `temperature` or `reasoning_effort`), the parameter is dropped and the request retried automatically. A bad key, a retired model, missing credit or no network each show a plain-English message.
 

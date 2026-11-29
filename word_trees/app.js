@@ -160,8 +160,12 @@
     quiz: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18h2v-2h-2v2zm1-16a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm0-14a4 4 0 0 0-4 4h2a2 2 0 1 1 4 0c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5a4 4 0 0 0-4-4z"/></svg>',
   };
 
+  // Pre-generated German audio (audio/manifest.js, made by `python cli.py word-tree-audio`).
+  const AUDIO = window.WT_AUDIO || {};
+  const audioCls = (text) => (AUDIO[text] ? '' : ' no-audio');
+
   const speakBtn = (text, label) =>
-    `<button type="button" class="speak" data-speak="${esc(plain(text))}" aria-label="${esc(label || 'Pronounce ' + plain(text))}" title="Listen">${ICON.speak}</button>`;
+    `<button type="button" class="speak${audioCls(plain(text))}" data-speak="${esc(plain(text))}" aria-label="${esc(label || 'Pronounce ' + plain(text))}" title="Listen">${ICON.speak}</button>`;
 
   function wordHTML(b) {
     const stem = b.word.slice(b.prefix.length);
@@ -188,22 +192,87 @@
   }
 
   // ───────────── Speech ─────────────
-  const canSpeak = 'speechSynthesis' in window;
+  // Order: pre-generated audio file → a German browser voice → a notice saying how
+  // to install one. Never a non-German voice: the browser's fallback (often an
+  // English voice) would read German as English and teach wrong pronunciation.
+  const canSynth = 'speechSynthesis' in window;
   let deVoice = null;
+  let voicesKnown = !canSynth;
+  const isGerman = (v) => /^de([-_]|$)/i.test(v.lang);
+  const voiceScore = (v) => (/natural|neural/i.test(v.name) ? 4 : 0)
+    + (/google|online/i.test(v.name) || !v.localService ? 2 : 0)
+    + (/^de[-_]DE$/i.test(v.lang) ? 1 : 0);
   function pickVoice() {
     const vs = speechSynthesis.getVoices();
-    deVoice = vs.find((v) => v.lang === 'de-DE' && /google|natural|online/i.test(v.name))
-      || vs.find((v) => v.lang === 'de-DE') || vs.find((v) => /^de/i.test(v.lang)) || null;
+    if (vs.length) voicesKnown = true;
+    deVoice = vs.filter(isGerman).sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null;
+    document.body.classList.toggle('no-de-voice', voicesKnown && !deVoice);
   }
-  if (canSpeak) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; } else document.body.classList.add('no-tts');
-  function speak(text) {
-    if (!canSpeak) return;
-    speechSynthesis.cancel();
+  if (canSynth) { pickVoice(); speechSynthesis.addEventListener('voiceschanged', pickVoice); }
+  else document.body.classList.add('no-de-voice');
+
+  // Some browsers fill the voice list in late; wait briefly before deciding there is none.
+  function voicesLoaded() {
+    if (voicesKnown) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => { pickVoice(); voicesKnown = true; resolve(); };
+      speechSynthesis.addEventListener('voiceschanged', done, { once: true });
+      setTimeout(done, 1500);
+    });
+  }
+
+  let player = null;
+  let speakSeq = 0;
+  function stopSpeech() {
+    speakSeq++;
+    if (player) { player.pause(); player = null; }
+    if (canSynth) speechSynthesis.cancel();
+  }
+
+  async function speak(text) {
+    stopSpeech();
+    const seq = speakSeq;
+    const file = AUDIO[text];
+    if (file) {
+      const a = new Audio('audio/' + file);
+      player = a;
+      try { await a.play(); return; } catch (e) { if (seq !== speakSeq) return; }
+    }
+    await voicesLoaded();
+    if (seq !== speakSeq) return;
+    if (!deVoice) { showVoiceHelp(); return; }
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'de-DE';
-    if (deVoice) u.voice = deVoice;
+    u.voice = deVoice;
+    u.lang = deVoice.lang;
     u.rate = 0.9;
     speechSynthesis.speak(u);
+  }
+
+  let helpEl = null;
+  function showVoiceHelp() {
+    if (helpEl) { helpEl.classList.remove('shake'); void helpEl.offsetWidth; helpEl.classList.add('shake'); return; }
+    const android = /android/i.test(navigator.userAgent);
+    const steps = [
+      '<li><b>Windows:</b> Settings → Time &amp; language → Speech → Add voices → <i>Deutsch (Deutschland)</i>, then reload.</li>',
+      '<li><b>Android:</b> Settings → Text-to-speech → Google engine → Install voice data → <i>Deutsch</i>.</li>',
+      '<li>Or open this page in <b>Edge</b> or <b>Chrome</b>, which include German voices.</li>',
+    ];
+    if (android) steps.unshift(steps.splice(1, 1)[0]);
+    helpEl = document.createElement('div');
+    helpEl.className = 'voice-help';
+    helpEl.setAttribute('role', 'alertdialog');
+    helpEl.setAttribute('aria-labelledby', 'voice-help-title');
+    helpEl.innerHTML = `
+      <button type="button" class="voice-help-x" aria-label="Close">×</button>
+      <p id="voice-help-title"><b>No German voice for this one.</b> This browser has no German voice, and
+      playing it in another language would teach the wrong pronunciation. To hear every word:</p>
+      <ul>${steps.join('')}</ul>`;
+    const close = () => { helpEl.remove(); helpEl = null; document.removeEventListener('keydown', onKey, true); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    helpEl.querySelector('.voice-help-x').addEventListener('click', close);
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(helpEl);
+    helpEl.querySelector('.voice-help-x').focus();
   }
 
   // ───────────── Theme ─────────────
@@ -219,7 +288,7 @@
   let cleanup = null;
   function route() {
     if (cleanup) { cleanup(); cleanup = null; }
-    if (canSpeak) speechSynthesis.cancel();
+    stopSpeech();
     const raw = location.hash.replace(/^#\/?/, '');
     const [path, query] = raw.split('?');
     const params = new URLSearchParams(query || '');

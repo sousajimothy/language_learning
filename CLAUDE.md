@@ -37,7 +37,7 @@ output/               # Generated exports (gitignored in practice)
 word_trees/           # Wortbäume: standalone static web app (verb prefix trees + spaced repetition)
 ```
 
-`word_trees/` has no build step and no dependencies (plain HTML/CSS/JS). All content is in `word_trees/data.js`; run `node word_trees/validate.js` after editing it. See `word_trees/README.md`.
+`word_trees/` has no build step and no dependencies (plain HTML/CSS/JS). All content is in `word_trees/data.js`; run `node word_trees/validate.js` after editing it, then `python cli.py word-tree-audio` to create German audio for new or changed text (`german_pipeline/tts.py`; clips in `word_trees/audio/`, looked up via `audio/manifest.js`). See `word_trees/README.md`.
 
 ## Core Workflow
 

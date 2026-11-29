@@ -160,7 +160,30 @@ mark { background: color-mix(in srgb, var(--accent) 16%, transparent); color: in
 }
 .speak:hover { background: var(--bg-2); color: var(--ink); }
 .speak svg { width: 17px; height: 17px; fill: currentColor; }
-.no-tts .speak { display: none; }
+/* No audio file and no German voice: show a crossed-out speaker; clicking explains why. */
+.no-de-voice .speak.no-audio { opacity: .55; position: relative; }
+.no-de-voice .speak.no-audio::after {
+  content: ''; position: absolute; left: 7px; right: 7px; top: 50%; height: 2px;
+  background: currentColor; border-radius: 2px; transform: rotate(-40deg);
+}
+
+.voice-help {
+  position: fixed; z-index: 50; left: 50%; bottom: 20px; transform: translateX(-50%);
+  width: min(440px, calc(100vw - 32px)); padding: 14px 40px 14px 16px;
+  background: var(--card); color: var(--ink); border: 1px solid var(--line-2);
+  border-radius: var(--radius); box-shadow: var(--shadow-lg); font-size: 14px; line-height: 1.45;
+}
+.voice-help p { margin: 0 0 6px; }
+.voice-help ul { margin: 0; padding-left: 18px; color: var(--ink-2); }
+.voice-help li + li { margin-top: 4px; }
+.voice-help-x {
+  position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--ink-3); font-size: 20px; line-height: 1; cursor: pointer;
+}
+.voice-help-x:hover { background: var(--bg-2); color: var(--ink); }
+.voice-help.shake { animation: vh-shake .35s; }
+@keyframes vh-shake { 25% { transform: translateX(calc(-50% - 6px)); } 75% { transform: translateX(calc(-50% + 6px)); } }
+@media (prefers-reduced-motion: reduce) { .voice-help.shake { animation: none; } }
 
 /* Hide-meanings mode: blur until clicked */
 .hide-meanings .meaning:not(.revealed) {

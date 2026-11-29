@@ -564,6 +564,53 @@ def llm_check() -> None:
         raise typer.Exit(code=1)
 
 
+@app.command("word-tree-audio")
+def word_tree_audio(
+    dry_run: bool = typer.Option(False, "--dry-run", help="List what would be generated; call nothing."),
+    force: bool = typer.Option(False, "--force", help="Regenerate every file (e.g. after changing the voice)."),
+    prune: bool = typer.Option(False, "--prune", help="Delete audio files no current text uses."),
+    recheck: bool = typer.Option(False, "--recheck", help="Verify existing files too; regenerate those that fail."),
+    tries: int = typer.Option(4, "--tries", min=1, help="Attempts per clip until it is heard as the right German."),
+    no_verify: bool = typer.Option(False, "--no-verify", help="Skip the speech-recognition check (cheaper)."),
+) -> None:
+    """Generate German audio for every word-tree verb and example sentence.
+
+    Only text without an audio file is sent to the TTS model, so re-running
+    after editing word_trees/data.js is cheap. Each new clip is transcribed
+    back to check it is heard as the right German word, and regenerated if
+    not. Model and voice come from OPENAI_TTS_MODEL / OPENAI_TTS_VOICE in .env.
+    """
+    from german_pipeline import llm, tts
+
+    texts = tts.speakable_texts(tts.load_trees())
+    typer.echo(f"{len(texts)} texts · model {tts.tts_model()} · voice {tts.tts_voice()}"
+               + ("" if no_verify else f" · verified, up to {tries} tries"))
+    try:
+        report = tts.generate(texts, verify=None if no_verify else tts.openai_verify, tries=tries,
+                              force=force, recheck=recheck, prune=prune, dry_run=dry_run,
+                              on_progress=None if dry_run else typer.echo)
+    except llm.LLMError as e:
+        typer.echo(f"❌ {e}", err=True)
+        raise typer.Exit(code=1)
+    verb = "Would create" if dry_run else "Created"
+    typer.echo(f"{verb} {len(report.created)}, already present {report.skipped}"
+               + (f", removed {len(report.removed)}" if report.removed else "")
+               + (f", {report.retried} retries" if report.retried else ""))
+    if dry_run:
+        for t in report.created:
+            typer.echo(f"  + {t}")
+    if report.unverified:
+        typer.echo(f"⚠️  {len(report.unverified)} clips never passed the check; kept the best attempt. "
+                   "Listen to these (recognition can also be wrong on short words):")
+        for t, heard in report.unverified.items():
+            typer.echo(f"  {t}  ->  heard: {heard}")
+    if report.failed:
+        typer.echo(f"❌ {len(report.failed)} failed (the app uses the browser voice for these):", err=True)
+        for t, err in report.failed.items():
+            typer.echo(f"  {t}: {err}", err=True)
+        raise typer.Exit(code=1)
+
+
 @app.command("import-table")
 def import_table(
     path: Path = typer.Option(
