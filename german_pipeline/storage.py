@@ -211,6 +211,11 @@ _ALL_DDL = [
 #: to ``_migrate`` when existing DBs need data changes, not just new tables.
 SCHEMA_VERSION: int = 2
 
+#: Seconds a connection waits for a lock held by another process before
+#: "database is locked".  On the Pi the API (phone) and Streamlit (admin)
+#: share one DB file (issue #72), so a write may briefly wait for a reader.
+BUSY_TIMEOUT_S: float = 15.0
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -221,8 +226,9 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
 
     Foreign-key enforcement is enabled immediately via ``PRAGMA foreign_keys``.
     The caller is responsible for closing the connection when done.
+    Waits up to ``BUSY_TIMEOUT_S`` for locks held by other processes.
     """
-    con = sqlite3.connect(str(db_path))
+    con = sqlite3.connect(str(db_path), timeout=BUSY_TIMEOUT_S)
     con.execute("PRAGMA foreign_keys = ON;")
     return con
 

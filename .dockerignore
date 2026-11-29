@@ -1,9 +1,18 @@
-# Allow-list: the build context holds only what the image needs (issue #68).
-# Never add .env, output/ or data/ here: secrets and the database stay out
-# of the image.
+# Allow-list: the build context holds only what the images need (issues #68,
+# #72).  Never add .env, output/ or data/ here: secrets and the database stay
+# out of the images.
 *
 !requirements-api.txt
+!requirements-admin.txt
 !german_pipeline/
 !phone_app/
+!src/
+!pages/
+!assets/
+!word_trees/data.js
+!.streamlit/config.toml
+!app.py
+!ui_utils.py
+!cli.py
 **/__pycache__
 **/*.pyc

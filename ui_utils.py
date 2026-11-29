@@ -7,6 +7,7 @@ as a navigation page.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,8 +16,9 @@ import streamlit as st
 
 from german_pipeline import drills, storage
 
-# Default DB path
-DEFAULT_DB = Path("output/german.db")
+# Default DB path: $GERMAN_PIPELINE_DB (set in the Pi's container, issue #72)
+# or output/german.db, as for the API and the CLI.
+DEFAULT_DB = Path(os.environ.get("GERMAN_PIPELINE_DB") or "output/german.db")
 
 # Maps mode string → allowed_types set for drills.pick_drill_with_pool
 MODE_ALLOWED_TYPES: dict[str, set[str] | None] = drills.MODE_ALLOWED_TYPES

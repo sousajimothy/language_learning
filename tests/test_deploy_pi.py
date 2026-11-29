@@ -22,7 +22,8 @@ class FakePi:
 
     def __init__(self, *, branch="main", dirty="", head=OLD, remote=NEW, ff=True,
                  build_ok=True, up_ok=True, live_commit=None, health="healthy",
-                 app="200", queue="200", backup_ok=True, unreachable=False):
+                 admin_health="healthy", app="200", queue="200", admin="200",
+                 backup_ok=True, unreachable=False):
         self.__dict__.update(locals())
         self.cmds: list[str] = []
 
@@ -59,9 +60,10 @@ class FakePi:
         if cmd.startswith("curl -s -m 5"):
             commit = self.live_commit if self.live_commit is not None else self.head[:7]
             return 0, json.dumps({"status": "ok", "db": "/data/german.db", "schema_version": 2,
-                                  "commit": commit}) + "\n" + self.health
+                                  "commit": commit}) + \
+                f"\n/german-practice-api-1 {self.health}\n/german-practice-admin-1 {self.admin_health}"
         if cmd.startswith("curl -s -m 10"):
-            return 0, f"{self.app} {self.queue}"
+            return 0, f"{self.app} {self.queue} {self.admin}"
         if cmd.startswith("git log -1"):
             return 0, "Merge pull request #99 from x/y"
         if cmd.startswith("echo "):
@@ -134,7 +136,9 @@ def test_a_failed_build_keeps_the_old_container_and_resets_the_checkout():
 
 @pytest.mark.parametrize("kw, expect", [
     ({"live_commit": "0000000"}, "reports commit 0000000"),
-    ({"health": "unhealthy"}, "container health is 'unhealthy'"),
+    ({"health": "unhealthy"}, "german-practice-api-1 health is 'unhealthy'"),
+    ({"admin_health": "starting"}, "german-practice-admin-1 health is 'starting'"),
+    ({"admin": "502"}, "Streamlit /_stcore/health answered 502"),
     ({"app": "404"}, "/app/ answered 404"),
     ({"queue": "500"}, "/queue answered 500"),
 ])
@@ -145,6 +149,7 @@ def test_a_failing_smoke_check_exits_non_zero_with_rollback_steps(kw, expect):
     assert e.value.code == deploy_pi.SMOKE_FAILED and expect in str(e.value)
     assert f"git reset -q --hard {OLD[:7]}" in e.value.rollback
     assert "german-practice-api:rollback german-practice-api:latest" in e.value.rollback
+    assert "german-practice-admin:rollback german-practice-admin:latest" in e.value.rollback
     assert "german_2026-11-29_190000.db" in e.value.rollback
 
 
