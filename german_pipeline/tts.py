@@ -23,14 +23,12 @@ import io
 import json
 import os
 import re
-import shutil
-import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from german_pipeline import llm
+from german_pipeline import llm, word_trees
 
 DEFAULT_TTS_MODEL = "gpt-4o-mini-tts"
 DEFAULT_TTS_VOICE = "marin"
@@ -93,22 +91,9 @@ def audio_name(text: str) -> str:
 # Texts the app can speak
 # ---------------------------------------------------------------------------
 
-_EXTRACT_JS = r"""
-const fs = require('fs');
-const window = {};
-new Function('window', fs.readFileSync(process.argv[1], 'utf8'))(window);
-process.stdout.write(JSON.stringify(window.WORD_TREES));
-"""
-
-
 def load_trees(data_js: Path = WORD_TREES_DIR / "data.js") -> list[dict]:
     """Read ``window.WORD_TREES`` from data.js (via node, so the JS is parsed exactly)."""
-    node = shutil.which("node")
-    if not node:
-        raise RuntimeError("node is required to read word_trees/data.js (install Node.js).")
-    out = subprocess.run([node, "-e", _EXTRACT_JS, str(data_js)], capture_output=True,
-                         text=True, encoding="utf-8", check=True)
-    return json.loads(out.stdout)
+    return word_trees.load_data(data_js)["trees"]
 
 
 def speakable_texts(trees: list[dict]) -> dict[str, str]:
