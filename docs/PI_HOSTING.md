@@ -51,6 +51,45 @@ All settings have defaults, so no `.env` is needed for the API. To change one, s
 | `LL_TZ` | `Africa/Johannesburg` | The learner's time zone ("today" in the daily plan and due dates) |
 | `GIT_COMMIT` | `unknown` | Commit shown by `/health` |
 
+## Updating the Pi (one command from the PC)
+
+After a PR is merged into `main`, run this on the PC, in PowerShell, from the repo folder:
+
+```powershell
+micromamba run -n language_learning_env python scripts/deploy_pi.py
+```
+
+It connects to `pi5a` over SSH and:
+
+1. checks that the Pi's checkout is on `main` with no local changes;
+2. fetches `origin/main` and continues only if it is a fast-forward;
+3. takes a DB snapshot (`db_backup.py backup`) and tags the running image as `german-practice-api:rollback`;
+4. pulls with `--ff-only` and builds while the old container keeps serving;
+5. recreates the stack;
+6. smoke-checks on the Pi that `/health` reports the new commit, the container is `healthy`, and `/app/` and `/queue` answer 200.
+
+It ends with `Live on pi5a: <commit> <subject>` and exit code 0, and appends a line to `~/language_learning-deploy.log` on the Pi. It prints commit ids, step results and file names only, never `.env` values or DB contents.
+
+| Exit | Meaning | What changed on the Pi |
+|---|---|---|
+| 0 | Deployed (or already up to date) and checked | The new commit is live |
+| 2 | Refused: local changes on the Pi, not on `main`, not a fast-forward, or the snapshot failed | Nothing |
+| 3 | Build failed | Checkout reset to the previous commit; the old container keeps running |
+| 4 | Smoke check failed | The new container is running; the output prints the rollback command |
+| 5 | Pi not reachable over SSH | Nothing |
+
+Rolling back after exit 4 (the command is printed with the right commit):
+
+```bash
+ssh pi5a "cd ~/language_learning && git reset -q --hard <previous> && docker tag german-practice-api:rollback german-practice-api:latest && GIT_COMMIT=<previous> docker compose up -d --no-build"
+```
+
+If the new version changed the database schema, also restore the pre-deploy snapshot that the output names (see Restore below).
+
+Options: `--rebuild` rebuilds and recreates even when the Pi is already up to date; `--no-backup` skips the snapshot; `--host`, `--repo`, `--port` for another Pi; `--health-wait` (default 90 s). Local changes on the Pi are never overwritten: inspect them there (`git -C ~/language_learning status`) and remove them deliberately.
+
+The second Pi's checkout (backup pull code) is not touched; update it by hand after a change to `german_pipeline/backup.py` (see Backups).
+
 ## Day to day
 
 ```bash
@@ -61,7 +100,7 @@ docker compose logs --since 1h api
 docker compose stop               # stop (the container stays, restarts on `start`)
 docker compose start
 docker compose down               # remove the container; the DB stays in the data folder
-GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build   # rebuild after a pull
+GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build   # rebuild by hand (normally: deploy_pi.py from the PC)
 ```
 
 Checks on the Pi:
