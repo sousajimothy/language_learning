@@ -13,19 +13,13 @@ from pathlib import Path
 
 import streamlit as st
 
-from german_pipeline import storage
+from german_pipeline import drills, storage
 
 # Default DB path
 DEFAULT_DB = Path("output/german.db")
 
 # Maps mode string → allowed_types set for drills.pick_drill_with_pool
-MODE_ALLOWED_TYPES: dict[str, set[str] | None] = {
-    "mixed":     None,
-    "translate": {"en_to_de"},
-    "articles":  {"article", "mcq_article"},
-    "cloze":     {"cloze"},
-    "mcq":       {"mcq_en_to_de", "mcq_article"},
-}
+MODE_ALLOWED_TYPES: dict[str, set[str] | None] = drills.MODE_ALLOWED_TYPES
 
 
 # ---------------------------------------------------------------------------
