@@ -324,25 +324,15 @@ def _fmt_ts(ts: Optional[str]) -> str:
     return ts[:10] if ts else "—"
 
 
-_LATENCY_FAST_MS = 3_000
-_LATENCY_SLOW_MS = 8_000
-
-
 def _latency_badge(latency_ms: Optional[int]) -> str:
     """Return a latency badge like '⚡ 1.2s' for a correct answer.
 
-    Tiers: < 3000 ms ⚡, 3000-7999 ms 🕐, >= 8000 ms 🐢.
+    Tiers (german_pipeline.latency): < 3000 ms ⚡, 3000-7999 ms 🕐, >= 8000 ms 🐢.
     Returns '' when latency is unknown (None or <= 0).
     """
-    if not latency_ms or latency_ms <= 0:
-        return ""
-    if latency_ms < _LATENCY_FAST_MS:
-        emoji = "⚡"
-    elif latency_ms < _LATENCY_SLOW_MS:
-        emoji = "🕐"
-    else:
-        emoji = "🐢"
-    return f"{emoji} {latency_ms / 1000:.1f}s"
+    from german_pipeline import latency
+
+    return latency.badge(latency_ms)
 
 
 def _avg_response_line(latencies: list[int]) -> str:
@@ -350,10 +340,12 @@ def _avg_response_line(latencies: list[int]) -> str:
 
     Returns '' when fewer than 3 correct answers have a known latency.
     """
-    if len(latencies) < 3:
+    from german_pipeline import latency
+
+    avg = latency.session_average_ms(latencies)
+    if avg is None:
         return ""
-    avg_s = sum(latencies) / len(latencies) / 1000
-    return f"   Avg response   : {avg_s:.1f}s  (correct answers only)\n"
+    return f"   Avg response   : {latency.seconds(avg)}  (correct answers only)\n"
 
 
 def _fmt_rate(rate: float) -> str:

@@ -36,6 +36,15 @@ def test_badge_unknown_latency(ms):
     assert _latency_badge(ms) == ""
 
 
+def test_shared_tiers_and_average():
+    from german_pipeline import latency
+    assert [latency.tier(ms) for ms in (None, 0, -1, 2999, 3000, 7999, 8000)] == \
+        [None, None, None, "fast", "okay", "okay", "slow"]
+    assert latency.session_average_ms([2000, 4000]) is None          # < 3 known
+    assert latency.session_average_ms([2000, 0, None, 4000]) is None  # unknowns don't count
+    assert latency.session_average_ms([2000, 3000, 5200, 0]) == pytest.approx(3400)
+
+
 def _db():
     con = storage.connect(":memory:")
     storage.init_db(con)
