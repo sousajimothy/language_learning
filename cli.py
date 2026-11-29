@@ -324,6 +324,30 @@ def _fmt_ts(ts: Optional[str]) -> str:
     return ts[:10] if ts else "—"
 
 
+def _latency_badge(latency_ms: Optional[int]) -> str:
+    """Return a latency badge like '⚡ 1.2s' for a correct answer.
+
+    Tiers (german_pipeline.latency): < 3000 ms ⚡, 3000-7999 ms 🕐, >= 8000 ms 🐢.
+    Returns '' when latency is unknown (None or <= 0).
+    """
+    from german_pipeline import latency
+
+    return latency.badge(latency_ms)
+
+
+def _avg_response_line(latencies: list[int]) -> str:
+    """Session-summary line for mean latency of correct answers.
+
+    Returns '' when fewer than 3 correct answers have a known latency.
+    """
+    from german_pipeline import latency
+
+    avg = latency.session_average_ms(latencies)
+    if avg is None:
+        return ""
+    return f"   Avg response   : {latency.seconds(avg)}  (correct answers only)\n"
+
+
 def _fmt_rate(rate: float) -> str:
     """Format a 0.0–1.0 rate as a whole-percent string: '68%'."""
     return f"{rate * 100:.0f}%"
@@ -336,6 +360,10 @@ def _print_stats_block(s: dict, days: int, header: str = "📊 Practice stats") 
     nm_note = (
         f"({_fmt_rate(s['near_miss_rate'])} of attempts)" if att else "(—)"
     )
+    avg_lat = s.get("avg_latency_ms")
+    avg_lat_str = (
+        f"{avg_lat / 1000:.1f}s  (correct answers)" if avg_lat is not None else "—"
+    )
     typer.echo(
         f"\n{header}  [last {days} days]\n"
         f"   Source filter  : {s['filter_label']}\n"
@@ -344,6 +372,7 @@ def _print_stats_block(s: dict, days: int, header: str = "📊 Practice stats") 
         f"   Attempts       : {att}\n"
         f"   Accuracy       : {_fmt_rate(s['accuracy'])}\n"
         f"   Near misses    : {nm}  {nm_note}\n"
+        f"   Avg latency    : {avg_lat_str}\n"
         f"   Last attempt   : {_fmt_ts(s['last_seen'])}\n"
     )
 
@@ -1177,6 +1206,7 @@ def practice(
 
         # ── Question loop ─────────────────────────────────────────────────
         n_correct   = 0
+        correct_latencies: list[int] = []   # known latencies of correct answers
         q_num       = 0   # questions asked so far (≤ n)
         hot_streak  = 0
         best_streak = 0
@@ -1239,7 +1269,12 @@ def practice(
 
             # ── Display result ─────────────────────────────────────────────
             if is_correct:
-                typer.echo("  ✅ Correct!")
+                # TODO(srs-latency): when SRS intervals exist, modulate them
+                # here: fast (<3s) -> full interval, slow (>=8s) -> 0.8x.
+                badge = _latency_badge(latency_ms)
+                typer.echo(f"  ✅ Correct!  {badge}" if badge else "  ✅ Correct!")
+                if latency_ms > 0:
+                    correct_latencies.append(latency_ms)
                 n_correct += 1
                 hot_streak += 1
                 best_streak = max(best_streak, hot_streak)
@@ -1302,6 +1337,7 @@ def practice(
             f"   Score          : {n_correct}/{answered} correct ({pct}%)\n"
             f"   Total attempts : {total_attempts} (all sessions)\n"
             f"   Best streak    : {best_streak}  🔥\n"
+            f"{_avg_response_line(correct_latencies)}"
         )
 
     finally:

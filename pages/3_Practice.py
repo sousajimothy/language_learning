@@ -16,7 +16,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import drills, storage
+from german_pipeline import drills, latency, storage
 from german_pipeline import grade as grade_module
 from ui_utils import (
     MODE_ALLOWED_TYPES,
@@ -177,6 +177,15 @@ div[data-testid="stRadio"] div[role="radiogroup"] label:hover {
 .result-label  { font-size: 1.15rem; font-weight: 800; margin-bottom: 0.25rem; }
 .result-answer { font-size: 1.65rem; font-weight: 700; margin-top: 0.3rem; }
 .result-detail { font-size: 0.8rem; margin-top: 0.4rem; opacity: 0.5; }
+/* Response-time badge next to "Correct!" (issue #15) */
+.latency-badge {
+    display: inline-block; margin-left: 0.5rem; padding: 0.1rem 0.55rem;
+    border-radius: 999px; font-size: 0.85rem; font-weight: 700; vertical-align: 0.1rem;
+    border: 1px solid currentColor;
+}
+.latency-fast { color: #68D391; }
+.latency-okay { color: #ECC94B; }
+.latency-slow { color: #F6AD55; }
 
 /* ── Summary hero ─────────────────────────────────────────── */
 .summary-hero {
@@ -408,6 +417,7 @@ if phase == "config":
             "practice_current_item":  first_item,
             "practice_current_drill": first_drill,
             "practice_n_correct":     0,
+            "practice_correct_latencies": [],
             "practice_attempt_log":   [],
             "practice_t_start":       time.perf_counter(),
         })
@@ -530,6 +540,10 @@ elif phase == "question":
 
         if is_correct:
             st.session_state["practice_n_correct"] += 1
+            # TODO(srs-latency): when SRS intervals exist, modulate them here:
+            # fast (<3s) -> full interval, slow (>=8s) -> 0.8x.
+            if latency_ms > 0:
+                st.session_state.setdefault("practice_correct_latencies", []).append(latency_ms)
 
         st.session_state["practice_attempt_log"].append({
             "Q":           q_num + 1,
@@ -538,8 +552,11 @@ elif phase == "question":
             "Your answer": user_answer,
             "Expected":    gold_answer,
             "Correct":     "✅" if is_correct else ("⚠️" if error_tags == "near_miss" else "❌"),
+            # Time only for correct answers: on mistakes the focus is the correction.
+            "Time":        latency.badge(latency_ms) if is_correct else "",
         })
         st.session_state["practice_last_result"] = {
+            "latency_ms":  latency_ms,
             "is_correct":  is_correct,
             "error_tags":  error_tags,
             "similarity":  similarity,
@@ -618,10 +635,19 @@ elif phase == "answer":
         if not res["is_correct"] else ""
     )
 
+    # Response time, on correct answers only (fast = automatic recall)
+    badge_html = ""
+    tier = latency.tier(res.get("latency_ms")) if res["is_correct"] else None
+    if tier:
+        tip = {"fast": "Fast: under 3 s", "okay": "Okay: 3–8 s",
+               "slow": "Slow: 8 s or more, worth more practice"}[tier]
+        badge_html = (f'<span class="latency-badge latency-{tier}" title="{tip}">'
+                      f'{latency.badge(res["latency_ms"])}</span>')
+
     st.markdown(
         f'<div class="result-card" style="background:{bg};border:1px solid {border};">'
         f'<div class="result-icon">{icon}</div>'
-        f'<div class="result-label" style="color:{label_color};">{label}</div>'
+        f'<div class="result-label" style="color:{label_color};">{label}{badge_html}</div>'
         f'<div class="result-answer" style="color:var(--text-color);">{gold_html}</div>'
         f'{your_html}'
         f'</div>',
@@ -706,21 +732,27 @@ elif phase == "summary":
 """, unsafe_allow_html=True)
 
     # ── Metric row ────────────────────────────────────────────────────
-    sm1, sm2, sm3, sm4 = st.columns(4)
+    # Avg response over correct answers; shown from 3 correct answers up (#15)
+    avg_ms = latency.session_average_ms(st.session_state.get("practice_correct_latencies", []))
+    cols = st.columns(5 if avg_ms is not None else 4)
 
-    def _sm_card(col, num, lbl):
+    def _sm_card(col, num, lbl, tip=""):
+        title_attr = f' title="{tip}"' if tip else ""
         col.markdown(
-            f'<div class="stat-card-sm">'
+            f'<div class="stat-card-sm"{title_attr}>'
             f'<div class="sc-num">{num}</div>'
             f'<div class="sc-lbl">{lbl}</div>'
             f'</div>',
             unsafe_allow_html=True,
         )
 
-    _sm_card(sm1, q_num,    "Total Questions")
-    _sm_card(sm2, n_correct,"Correct")
-    _sm_card(sm3, n_wrong,  "Incorrect")
-    _sm_card(sm4, f"{pct}%","Accuracy")
+    _sm_card(cols[0], q_num,    "Questions")
+    _sm_card(cols[1], n_correct,"Correct")
+    _sm_card(cols[2], n_wrong,  "Incorrect")
+    _sm_card(cols[3], f"{pct}%","Accuracy")
+    if avg_ms is not None:
+        _sm_card(cols[4], latency.seconds(avg_ms), "Avg Response",
+                 tip="Average time for correct answers. Under 3 s means the word comes automatically.")
 
     # ── Session log ───────────────────────────────────────────────────
     if log:
