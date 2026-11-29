@@ -17,6 +17,10 @@ the whole backlog:
   late they are relative to their box interval.  Items already answered today
   are not planned again (a wrong answer puts an item back in box 0, due today;
   it is practised again tomorrow or via "keep going").
+* **New items mixed in** — after the warm-up (if any), new items are
+  interleaved with the reviews: one new item after every
+  ``REVIEWS_PER_NEW`` reviews while both remain (issue #63).  Practice, the
+  API and the CLI all practise in :attr:`TodayPlan.item_ids` order.
 * **Welcome back** — after a gap of ``WELCOME_BACK_GAP_DAYS`` or more since
   the last answer, today's plan starts with a short warm-up of the easiest
   ready items (highest box, then best accuracy) and brings no new items.
@@ -46,6 +50,8 @@ NEW_PER_DAY_RANGE: tuple[int, int] = (0, 50)
 WELCOME_BACK_GAP_DAYS: int = 4
 #: Number of easy items that open a welcome-back session.
 WARM_UP_SIZE: int = 5
+#: Reviews between two new items in today's plan (issue #63).
+REVIEWS_PER_NEW: int = 2
 
 _KEY_GOAL = "daily_review_goal"
 _KEY_NEW = "new_per_day"
@@ -168,8 +174,14 @@ class TodayPlan:
 
     @property
     def item_ids(self) -> list[int]:
-        """Items still planned, reviews first (warm-up at the front)."""
-        return self.review_ids + self.new_ids
+        """Items still planned, in practice order (issue #63).
+
+        The welcome-back warm-up comes first; then new items are mixed in
+        among the reviews (see :func:`interleave`).
+        """
+        n_warm = len(self.warm_up_ids)
+        return (self.review_ids[:n_warm]
+                + interleave(self.review_ids[n_warm:], self.new_ids))
 
     def as_dict(self) -> dict:
         """JSON-friendly summary (used by the API)."""
@@ -190,6 +202,25 @@ class TodayPlan:
             "gap_days": self.gap_days,
             "warm_up": len(self.warm_up_ids),
         }
+
+
+def interleave(reviews: list[int], new: list[int],
+               every: int = REVIEWS_PER_NEW) -> list[int]:
+    """Mix *new* items in among *reviews*: one new item after every *every*
+    reviews while both remain, then whatever is left of either list.
+
+    Both lists keep their own order.  ``interleave([1, 2, 3, 4], [9, 8])``
+    is ``[1, 2, 9, 3, 4, 8]``.
+    """
+    every = max(1, every)
+    out: list[int] = []
+    r = n = 0
+    while r < len(reviews) and n < len(new):
+        out.extend(reviews[r:r + every])
+        r += every
+        out.append(new[n])
+        n += 1
+    return out + reviews[r:] + new[n:]
 
 
 def last_active_before(con: sqlite3.Connection, today: date) -> Optional[date]:
@@ -338,12 +369,14 @@ def plan_items(con: sqlite3.Connection, plan: TodayPlan) -> list[dict]:
     """Vocab dicts for the items still planned today, in plan order.
 
     Same keys as :func:`storage.select_practice_items` (``due`` is True for
-    reviews, False for new items), so the drill code works unchanged.
+    reviews, False for new items), so the drill code works unchanged, plus
+    ``new`` (True for an item never answered before, issue #63).
     """
     ids = plan.item_ids
     by_id = {r["id"]: r for r in storage.fetch_vocab_by_ids(con, ids)}
     examples = storage.fetch_cloze_examples(con, ids)
     review_set = set(plan.review_ids)
+    new_set = set(plan.new_ids)
     out = []
     for vid in ids:
         row = by_id.get(vid)
@@ -352,6 +385,7 @@ def plan_items(con: sqlite3.Connection, plan: TodayPlan) -> list[dict]:
         out.append({
             "id": vid, "de": row["de"], "de_mit_artikel": row["de_mit_artikel"],
             "en": row["en"], "notes": row["notes"], "source": row["source"],
-            "due": vid in review_set, "examples": examples.get(vid, []),
+            "due": vid in review_set, "new": vid in new_set,
+            "examples": examples.get(vid, []),
         })
     return out

@@ -105,6 +105,24 @@ def test_queue_matches_the_engine_used_by_streamlit(client, db):
     assert [it["vocab_id"] for it in extra["items"]] == [it["id"] for it in items]
 
 
+def test_queue_mixes_new_items_among_reviews(db):
+    # Items 1, 2 and 4 also ready: four reviews, then new items one after every two reviews.
+    con = storage.connect(db)
+    today = srs.today()
+    for vid in (1, 2, 4):
+        srs.save_state(con, srs.ReviewState(vocab_id=vid, box=1, due_date=today,
+                                            introduced_on=today - timedelta(days=5)))
+    con.commit()
+    plan = daily.today_plan(con)
+    con.close()
+    with TestClient(api.create_app(db)) as c:
+        items = c.get("/queue", params={"seed": 2}).json()["items"]
+    assert [it["vocab_id"] for it in items] == plan.item_ids
+    # Reviews have a box; box null marks a new item (issue #63).
+    assert ["new" if it["box"] is None else "review" for it in items] ==         ["review", "review", "new", "review", "review", "new", "new", "new", "new", "new"]
+    assert all(it["due"] == (it["box"] is not None) for it in items)
+
+
 def test_finishing_todays_plan_is_done_for_today_with_optional_extra(client):
     q = client.get("/queue").json()
     for it in q["items"]:

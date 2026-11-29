@@ -274,8 +274,9 @@ def test_plan_items_follow_plan_order():
     plan = daily.today_plan(con, today=TODAY)
     items = daily.plan_items(con, plan)
     assert [i["id"] for i in items] == plan.item_ids
-    assert all(i["due"] for i in items[:plan.reviews_left])
-    assert not any(i["due"] for i in items[plan.reviews_left:])
+    assert [i["id"] for i in items if i["due"]] == plan.review_ids
+    assert [i["id"] for i in items if i["new"]] == plan.new_ids
+    assert not any(i["due"] and i["new"] for i in items)
     assert set(items[0]) >= {"id", "de", "de_mit_artikel", "en", "notes", "source", "examples"}
 
 
@@ -283,3 +284,75 @@ def test_as_dict_matches_the_plan():
     d = daily.today_plan(_long_gap_db(), today=TODAY).as_dict()
     assert d["remaining"] == 20 and d["reviews_left"] == 20 and d["welcome_back"] is True
     assert d["planned_today"] == d["done_today"] + d["remaining"]
+
+
+# ---------------------------------------------------------------------------
+# Interleaving new items with reviews (issue #63)
+# ---------------------------------------------------------------------------
+
+def test_interleave_mixes_one_new_after_every_two_reviews():
+    assert daily.interleave([1, 2, 3, 4, 5], [9, 8]) == [1, 2, 9, 3, 4, 8, 5]
+    assert daily.interleave([1, 2, 3, 4], [9, 8]) == [1, 2, 9, 3, 4, 8]
+
+
+def test_interleave_appends_what_is_left_of_either_list():
+    assert daily.interleave([1], [9, 8, 7]) == [1, 9, 8, 7]
+    assert daily.interleave([1, 2, 3, 4, 5, 6, 7], [9]) == [1, 2, 9, 3, 4, 5, 6, 7]
+    assert daily.interleave([1, 2, 3], [9, 8], every=1) == [1, 9, 2, 8, 3]
+
+
+def test_interleave_with_only_reviews_or_only_new():
+    assert daily.interleave([1, 2, 3], []) == [1, 2, 3]
+    assert daily.interleave([], [9, 8]) == [9, 8]
+    assert daily.interleave([], []) == []
+
+
+def test_regular_day_interleaves_new_items_among_reviews():
+    plan = daily.today_plan(_regular_db(), today=TODAY)
+    # Reviews [1, 3, 2, 4, 6] keep their at-risk order; new items newest first.
+    assert plan.item_ids == [1, 3, 114, 2, 4, 113, 6, 112,
+                             111, 110, 109, 108, 107, 106, 105]
+    assert sorted(plan.item_ids) == sorted(plan.review_ids + plan.new_ids)
+
+
+def test_only_new_items_when_nothing_is_ready():
+    con = _db()
+    for i in range(1, 6):
+        _vocab(con, i)
+    con.commit()
+    plan = daily.today_plan(con, today=TODAY)
+    assert plan.review_ids == [] and plan.item_ids == [5, 4, 3, 2, 1]
+
+
+def test_only_reviews_when_the_new_cap_is_zero():
+    con = _regular_db()
+    daily.set_settings(con, new_per_day=0)
+    plan = daily.today_plan(con, today=TODAY)
+    assert plan.new_ids == [] and plan.item_ids == plan.review_ids == [1, 3, 2, 4, 6]
+
+
+def test_welcome_back_keeps_the_warm_up_first_and_brings_no_new_items():
+    plan = daily.today_plan(_long_gap_db(), today=TODAY)
+    assert plan.welcome_back and plan.new_ids == []
+    assert plan.item_ids[:daily.WARM_UP_SIZE] == plan.warm_up_ids
+    assert plan.item_ids == plan.review_ids
+
+
+def test_warm_up_stays_first_when_new_items_are_planned():
+    # item_ids never mixes new items into the warm-up, even if a plan has both.
+    plan = daily.TodayPlan(
+        today=TODAY, goal=20, new_cap=10, reviews_done=0, new_done=0,
+        review_ids=[1, 2, 3, 4, 5], new_ids=[9, 8], waiting=0,
+        welcome_back=True, gap_days=5, warm_up_ids=[1, 2],
+    )
+    assert plan.item_ids == [1, 2, 3, 4, 9, 5, 8]
+
+
+def test_answering_in_plan_order_keeps_the_remaining_order():
+    con = _regular_db()
+    first = daily.today_plan(con, today=TODAY).item_ids
+    for vid in first[:3]:                                # two reviews and a new item
+        _attempt(con, vid, correct=True, day=TODAY)
+    plan = daily.today_plan(con, today=TODAY)
+    assert plan.reviews_done == 2 and plan.new_done == 1
+    assert plan.item_ids == [2, 4, 113, 6, 112, 111, 110, 109, 108, 107, 106, 105]
