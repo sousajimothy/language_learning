@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import sqlite3
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -245,6 +246,41 @@ def test_missing_db_fails_on_startup(tmp_path):
     with pytest.raises(RuntimeError, match="Database not found"):
         with TestClient(api.create_app(tmp_path / "nope.db")):
             pass
+
+
+def test_health_reports_the_deployed_commit(db, monkeypatch):
+    monkeypatch.setenv(api.COMMIT_ENV, "abc1234")
+    with TestClient(api.create_app(db)) as c:
+        assert c.get("/health").json()["commit"] == "abc1234"
+    monkeypatch.delenv(api.COMMIT_ENV)
+    with TestClient(api.create_app(db)) as c:
+        assert c.get("/health").json()["commit"] is None
+
+
+def test_db_gone_after_startup_is_503_and_never_recreated(db):
+    # The Docker health check relies on /health failing; an empty new DB
+    # must never appear in place of the real one.
+    with TestClient(api.create_app(db)) as c:
+        db.unlink()
+        assert c.get("/health").status_code == 503
+        assert c.get("/queue").status_code == 503
+        assert c.post("/answers", json={"vocab_id": 1, "drill_type": "en_to_de",
+                                        "prompt": "dog", "answer": "Hund"}).status_code == 503
+    assert not db.exists()
+
+
+def test_unreadable_db_is_503(db):
+    with TestClient(api.create_app(db)) as c:
+        db.write_bytes(b"not a sqlite file" * 100)
+        assert c.get("/health").status_code == 503
+
+
+def test_db_that_cannot_be_opened_is_503(db, monkeypatch):
+    with TestClient(api.create_app(db)) as c:
+        def _fail(_path):
+            raise sqlite3.OperationalError("unable to open database file")
+        monkeypatch.setattr(api.storage, "connect", _fail)
+        assert c.get("/health").status_code == 503
 
 
 # ---------------------------------------------------------------------------

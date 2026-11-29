@@ -121,7 +121,7 @@ Run it from the repo root (the DB is `output/german.db` there) or point it at an
 |---|---|
 | `GET /queue` | Today's plan: at most the daily review goal (default 20, most at-risk first, a short warm-up of easy items after a break of 4+ days), with new items up to the daily cap (default 10, none on the first day back) mixed in after the warm-up: one new item after every two reviews. Same order as the Practice page and `cli.py practice`. `box: null` marks a new item (never answered). Each item has a drill (`drill_type`, `prompt`, `choices` for multiple choice). The answers are not included. `plan` says how far along today is (`done_today`, `remaining`, `done_for_today`, `welcome_back`, `waiting`). When today's plan is done, `items` is empty; `extra=true` gives optional "keep going" items (ready and weak ones). Options: `n` (default: the whole plan; 20 with `extra`), `mode` (`mixed`, `translate`, `articles`, `cloze`, `mcq`), `extra`, `source` or `source_prefix` (default: all sources), `seed`. The goal and cap are set under "Daily goal" on the Practice page (`german_pipeline/daily.py`). |
 | `POST /answers` | Grade one answer, save it to `attempts` and update the item's review box and due date. Body: `vocab_id`, `drill_type`, `prompt` (as received), `answer` (typed text, or the chosen option for multiple choice), optional `latency_ms`. Returns `correct`, `expected`, `error_tags`, a `note` on typos and umlaut/ß slips, an `example` sentence (`de`, `en`) when the item has one, and the new `review` (`box`, `due_date`, `label`). |
-| `GET /health` | DB path and schema version. |
+| `GET /health` | DB path, schema version and the deployed commit (`commit`, set in the Docker image). 503 when the DB is missing or unreadable. |
 | `GET /` → `/app/` | The phone app (below). |
 
 ```bash
@@ -132,6 +132,10 @@ curl -X POST http://127.0.0.1:8000/answers -H "Content-Type: application/json" \
 ```
 
 **Typed answers** (all UIs, `german_pipeline/grade.py`): a small typo in a word of 5+ letters is accepted and flagged (two in words of 10+ letters); short words and word endings must be exact. Writing `ae`/`oe`/`ue`/`ss` for `ä`/`ö`/`ü`/`ß` is accepted and flagged; a missing or wrong umlaut/ß (`Tur`, `schon` for `schön`) counts as a mistake.
+
+### Running on the Raspberry Pi (Docker)
+
+The API and the phone app also run as a Docker Compose stack on a Raspberry Pi (`Dockerfile`, `compose.yaml`), bound to `127.0.0.1:8010` with the DB in a mounted data folder. Setup, start/stop, logs and settings: [docs/PI_HOSTING.md](docs/PI_HOSTING.md).
 
 ### Phone app (PWA)
 
@@ -164,6 +168,8 @@ german_pipeline/
   chat_import.py            # Chat pre-clean, LLM triage, DB duplicate check, row building
   api.py                    # FastAPI: today's queue + submit answer + serves phone_app/
 phone_app/                  # Phone PWA: daily session screen, manifest, service worker
+Dockerfile, compose.yaml    # API + phone app on the Raspberry Pi (docs/PI_HOSTING.md)
+requirements-api.txt        # Pinned runtime deps of the Docker image
 src/
   anki_vocab_export.py      # Standalone script version of the pipeline
   vocab_export_core.py      # GPT enrichment core (used by pages)

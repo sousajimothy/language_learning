@@ -5,7 +5,9 @@ Small local HTTP API over the practice engine (issue #32).
 
 Endpoints (JSON):
 
-* ``GET  /health``  — DB path and schema version.
+* ``GET  /health``  — DB path, schema version and the deployed commit
+  (``$APP_COMMIT``, set when the Docker image is built).  503 when the DB
+  file is missing or cannot be read, so the container health check fails.
 * ``GET  /queue``   — today's plan (issue #59): at most the daily goal of
   reviews, most at-risk first, plus new items up to the daily cap, each with
   a ready-to-show drill.  Same plan, order and drill code as the Streamlit
@@ -36,7 +38,12 @@ and open http://localhost:8000/ (the phone app).
 
 The DB is ``$GERMAN_PIPELINE_DB`` or ``output/german.db`` (relative to the
 working directory, like the app and the CLI).  It is migrated with
-``storage.init_db`` on startup, as the Practice page does.
+``storage.init_db`` on startup, as the Practice page does.  The API never
+creates a DB: if the file is missing at startup it refuses to start, and if
+it disappears later requests get a 503 instead of a new empty DB.
+
+On a Raspberry Pi it runs in Docker (``Dockerfile``, ``compose.yaml``,
+issue #68); see ``docs/PI_HOSTING.md``.
 """
 
 from __future__ import annotations
@@ -58,6 +65,8 @@ from german_pipeline import daily, drills, grade, srs, storage
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
+#: Git commit baked into the Docker image (``GIT_COMMIT`` build arg).
+COMMIT_ENV = "APP_COMMIT"
 
 #: The phone web app (issue #33), served at ``/app/``.
 PHONE_APP_DIR = Path(__file__).resolve().parents[1] / "phone_app"
@@ -175,7 +184,13 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     )
 
     def get_con():
-        con = storage.connect(path)
+        # sqlite3.connect would create an empty DB in place of a missing one.
+        if not path.is_file():
+            raise HTTPException(503, "Database not available.")
+        try:
+            con = storage.connect(path)
+        except sqlite3.Error:      # e.g. no read permission
+            raise HTTPException(503, "Database not readable.")
         try:
             yield con
         finally:
@@ -183,8 +198,13 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     @app.get("/health")
     def health(con: sqlite3.Connection = Depends(get_con)) -> dict:
-        return {"status": "ok", "db": str(path.resolve()),
-                "schema_version": storage.schema_version(con)}
+        try:
+            version = storage.schema_version(con)
+            con.execute("SELECT 1 FROM vocab_items LIMIT 1").fetchall()
+        except sqlite3.Error:
+            raise HTTPException(503, "Database not readable.")
+        return {"status": "ok", "db": str(path.resolve()), "schema_version": version,
+                "commit": os.environ.get(COMMIT_ENV) or None}
 
     @app.get("/queue", response_model=Queue)
     def queue(
