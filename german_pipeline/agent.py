@@ -196,8 +196,12 @@ TOOLS_SCHEMA: list[dict] = [
         "function": {
             "name": "get_worst_items",
             "description": (
-                "Get the worst-performing vocabulary items based on "
-                "practice accuracy within a rolling time window."
+                "Get the worst-performing vocabulary items: items practised "
+                "in the look-back window, ranked by accuracy in that window "
+                "(lowest first). attempts_window and last_seen show how "
+                "much practice backs each result. Returns an empty list "
+                "when nothing was practised in the window — then say so "
+                "rather than naming 'worst' items."
             ),
             "strict": True,
             "parameters": {
@@ -211,8 +215,18 @@ TOOLS_SCHEMA: list[dict] = [
                         "type": "integer",
                         "description": "Look-back window in days (1–365)",
                     },
+                    "include_unattempted": {
+                        "type": ["boolean", "null"],
+                        "description": (
+                            "true only when the user asks about words they "
+                            "have NOT practised yet (e.g. 'what haven't I "
+                            "practised?'); unpractised items then rank first. "
+                            "null or false for questions about mistakes or "
+                            "weak words."
+                        ),
+                    },
                 },
-                "required": ["n", "days"],
+                "required": ["n", "days", "include_unattempted"],
                 "additionalProperties": False,
             },
         },
@@ -439,9 +453,18 @@ def _tool_get_theme_candidates(
 
 
 def _tool_get_worst_items(
-    con: sqlite3.Connection, n: int = 10, days: int = 30
+    con: sqlite3.Connection,
+    n: int = 10,
+    days: int = 30,
+    include_unattempted: bool | None = False,
 ) -> list[dict]:
-    """Wrap ``storage.query_worst_items`` with all-source default."""
+    """Wrap ``storage.query_worst_items`` with all-source default.
+
+    Only items with at least one attempt in the window are returned unless
+    *include_unattempted* is true (issue #51): never-practised words would
+    otherwise fill the top of the list, since the query ranks unseen items
+    as weakest.  Nothing practised in the window → ``[]``.
+    """
     n = max(1, min(n, 50))
     days = max(1, min(days, 365))
     cutoff = (
@@ -449,6 +472,7 @@ def _tool_get_worst_items(
     ).replace(microsecond=0).isoformat()
     return storage.query_worst_items(
         con, cutoff, n, default_pipeline_only=False,
+        min_attempts=0 if include_unattempted else 1,
     )
 
 
