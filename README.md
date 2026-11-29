@@ -87,6 +87,30 @@ There's also a **Check OpenAI connection** button in the sidebar (under 🔌 Ope
 
 ---
 
+## Practice API (FastAPI)
+
+A small local API over the same practice engine as the Practice page: it picks items with the shared review schedule and saves answers to the same DB, so Streamlit, the CLI and the API all see the same progress.
+
+```bash
+micromamba run -n language_learning_env uvicorn german_pipeline.api:app --port 8000
+```
+
+Run it from the repo root (the DB is `output/german.db` there) or point it at another DB with `GERMAN_PIPELINE_DB=/path/to/german.db`. It can run next to Streamlit. Interactive docs: http://127.0.0.1:8000/docs. It listens on 127.0.0.1 only and has no authentication, so keep it local.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /queue` | Today's queue: items due for review first (most overdue first), then new and weak ones, each with a drill (`drill_type`, `prompt`, `choices` for multiple choice). The answers are not included. Options: `n` (default 20), `mode` (`mixed`, `translate`, `articles`, `cloze`, `mcq`), `source` or `source_prefix` (default: all sources), `seed`. |
+| `POST /answers` | Grade one answer, save it to `attempts` and update the item's review box and due date. Body: `vocab_id`, `drill_type`, `prompt` (as received), `answer` (typed text, or the chosen option for multiple choice), optional `latency_ms`. Returns `correct`, `expected`, `error_tags` and the new `review` (`box`, `due_date`, `label`). |
+| `GET /health` | DB path and schema version. |
+
+```bash
+curl "http://127.0.0.1:8000/queue?n=5&source=word_trees"
+curl -X POST http://127.0.0.1:8000/answers -H "Content-Type: application/json" \
+     -d '{"vocab_id": 801, "drill_type": "cloze", "prompt": "…", "answer": "stehe auf"}'
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -108,6 +132,7 @@ german_pipeline/
   ingest_export.py          # File parsing + DB import pipeline
   agent.py                  # Agent tool definitions + run_chat()
   chat_import.py            # Chat pre-clean, LLM triage, DB duplicate check, row building
+  api.py                    # FastAPI: today's queue + submit answer (see "Practice API")
 src/
   anki_vocab_export.py      # Standalone script version of the pipeline
   vocab_export_core.py      # GPT enrichment core (used by pages)

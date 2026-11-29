@@ -17,3 +17,6 @@ dependencies:
     - watchdog
     - python-docx
     - fpdf2
+    - fastapi
+    - uvicorn
+    - httpx            # FastAPI TestClient (tests/test_api.py)

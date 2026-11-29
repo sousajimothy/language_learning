@@ -520,6 +520,47 @@ def pick_drill(item: dict) -> tuple[str, str, str]:
     return "cloze", cloze_prompt, gold_answer
 
 
+#: Practice mode → ``allowed_types`` for :func:`pick_drill_with_pool`
+#: (``None`` = no restriction).  Shared by the Streamlit page and the API.
+MODE_ALLOWED_TYPES: dict[str, set[str] | None] = {
+    "mixed":     None,
+    "translate": {"en_to_de"},
+    "articles":  {"article", "mcq_article"},
+    "cloze":     {"cloze"},
+    "mcq":       {"mcq_en_to_de", "mcq_article"},
+}
+
+#: Every drill type :func:`pick_drill_with_pool` can return.
+DRILL_TYPES: tuple[str, ...] = ("en_to_de", "article", "cloze", "mcq_en_to_de", "mcq_article")
+
+
+def gold_answer(item: dict, drill_type: str) -> str | None:
+    """The answer :func:`pick_drill_with_pool` expects for *item* and *drill_type*.
+
+    The gold answer only depends on the item, not on the random draw (MCQ
+    shuffles change the order of the choices, never the right one), so a
+    client can be sent the prompt alone and the answer recomputed when it
+    is submitted (``german_pipeline.api``).  Returns ``None`` when the
+    drill type does not apply to the item (e.g. ``article`` for a verb).
+    *item* needs ``examples`` for cloze drills built from example sentences.
+    """
+    de_mit = (item.get("de_mit_artikel") or item.get("de") or "").strip()
+    if drill_type == "en_to_de":
+        return de_mit or None
+    if drill_type == "mcq_en_to_de":
+        return _german_display(item) or None
+    if drill_type in ("article", "mcq_article"):
+        if not _is_noun(item):
+            return None
+        src = de_mit if drill_type == "article" else (item.get("de_mit_artikel") or "").strip()
+        parsed = _extract_article_and_noun(src)
+        return parsed[0] if parsed else None
+    if drill_type == "cloze":
+        made = _make_cloze(item)
+        return made[1] if made else None
+    raise ValueError(f"unknown drill type {drill_type!r}")
+
+
 def pick_drill_with_pool(
     item: dict,
     pool_items: list[dict],
