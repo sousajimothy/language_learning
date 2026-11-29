@@ -16,6 +16,11 @@ from openai import OpenAI
 # api_key = "sk-..." 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
+# Model: OPENAI_MODEL from the environment. Default mirrors german_pipeline.llm.DEFAULT_MODEL
+# (gpt-4o shuts down 2027-01-14). This legacy script stays self-contained on purpose;
+# the app itself uses src/vocab_export_core.py + german_pipeline/llm.py.
+MODEL = os.getenv("OPENAI_MODEL") or "gpt-6-luna"
+
 # -------------------------------------------------- #
 # Get current date and time
 curr_dttm = datetime.now()
@@ -69,8 +74,7 @@ def get_vocabulary_data(phrases_list):
     print("Sending data to the API...")
     try:
         response = client.chat.completions.create(
-            # Using gpt-4o as it's powerful and cost-effective. gpt-3.5-turbo is faster/cheaper.
-            model="gpt-4o", 
+            model=MODEL,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_content}

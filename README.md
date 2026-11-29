@@ -1,12 +1,12 @@
 # 🇩🇪 German Language Learning
 
-A personal Streamlit app for building and drilling a German vocabulary database, backed by GPT-4o enrichment and a local SQLite practice engine.
+A personal Streamlit app for building and drilling a German vocabulary database, backed by GPT enrichment and a local SQLite practice engine.
 
 ---
 
 ## Overview
 
-Raw German words or phrases are pasted in, enriched by GPT-4o (article, English translation, Afrikaans translation, word type / notes), and stored in a local SQLite database. From there, the app supports spaced-repetition-style drilling, performance analytics, targeted study-pack generation, and export to multiple formats.
+Raw German words or phrases are pasted in, enriched by GPT (article, English translation, Afrikaans translation, word type / notes), and stored in a local SQLite database. From there, the app supports spaced-repetition-style drilling, performance analytics, targeted study-pack generation, and export to multiple formats.
 
 ---
 
@@ -15,13 +15,19 @@ Raw German words or phrases are pasted in, enriched by GPT-4o (article, English 
 | # | Page | Purpose |
 |---|------|---------|
 | 🏠 | **Home** | Dashboard — live stats (words, attempts, accuracy), quick-start cards |
-| 1 | **Vocab Export** | Paste raw words → GPT-4o enrichment → preview cards → export or import to DB |
+| 1 | **Vocab Export** | Paste raw words → GPT enrichment → preview cards → export or import to DB |
 | 2 | **Import** | Upload a vocabulary file (XLSX / CSV / TSV) and import it into the practice DB |
 | 3 | **Practice** | Interactive drill sessions — multiple-choice and typed-answer modes |
 | 4 | **Stats** | Performance charts — accuracy over time, drill-type breakdown |
 | 5 | **Report** | Worst-performing items report with Plotly charts |
 | 6 | **Export Pack** | Generate a focused study pack (TSV / CSV) from weakest items |
-| 7 | **AI Agent** | Chat with GPT-4o about your vocabulary DB — find words by theme, surface weak spots |
+| 7 | **AI Agent** | Chat with GPT about your vocabulary DB — find words by theme, surface weak spots |
+| 8 | **Explainers** | Interactive grammar widgets (Konjunktiv II) |
+| 9 | **Chat Import** | Paste a tutor chat (e.g. Teams) → clutter removed, each line sorted (word, phrase, correction, definition, homework, chit-chat…), duplicates flagged → review → enrich → save |
+
+Optional `.env` entries for Chat Import: `CHAT_TUTOR_NAME` and `CHAT_MY_NAME` (display names as they appear in the chat) prefill the speaker fields.
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for where this is heading (one phone-first app).
 
 ---
 
@@ -54,6 +60,31 @@ echo "OPENAI_API_KEY=sk-..." > .env
 micromamba run -n language_learning_env streamlit run app.py
 ```
 
+### OpenAI settings (`.env`)
+
+All OpenAI calls go through `german_pipeline/llm.py`, which reads the model from `.env`. Nothing is hard-coded at call sites.
+
+| Variable | Used for | Default |
+|---|---|---|
+| `OPENAI_API_KEY` | everything | required |
+| `OPENAI_MODEL` | Vocab Export enrichment, Chat Import sorting | `gpt-6-luna` |
+| `OPENAI_AGENT_MODEL` | AI Agent (tools + streaming) | `OPENAI_MODEL` |
+| `OPENAI_FAST_MODEL` | tiny jobs (conversation titles) | `OPENAI_MODEL` |
+| `OPENAI_TTS_MODEL` | word-tree audio (`cli.py word-tree-audio`) | `gpt-4o-mini-tts` |
+| `OPENAI_TTS_VOICE` | voice for that audio | `marin` |
+
+`gpt-4o-mini-tts` shuts down on 2027-01-06. OpenAI's replacement (`gpt-realtime-2.1-mini`) only works through the Realtime API, so after that date new word-tree audio needs a different TTS model or service. Audio that has already been generated keeps working.
+
+`gpt-4o`, `gpt-4o-mini` and `gpt-4.1` shut down on 2027-01-14. OpenAI lists `gpt-6-luna` as their replacement. If a model rejects a parameter (e.g. `temperature` or `reasoning_effort`), the parameter is dropped and the request retried automatically. A bad key, a retired model, missing credit or no network each show a plain-English message.
+
+Check that the key and model work:
+
+```bash
+micromamba run -n language_learning_env python cli.py llm-check
+```
+
+There's also a **Check OpenAI connection** button in the sidebar (under 🔌 OpenAI). If the model is the problem, the check lists the models your key can use.
+
 ---
 
 ## Project Structure
@@ -61,22 +92,25 @@ micromamba run -n language_learning_env streamlit run app.py
 ```
 app.py                      # Streamlit entry point + home page
 pages/
-  1_Vocab_Export.py         # GPT-4o enrichment + 6-format export
+  1_Vocab_Export.py         # GPT enrichment + 6-format export
   2_Import.py               # File upload → DB import
   3_Practice.py             # Drill session (MCQ + typed-answer)
   4_Stats.py                # Performance charts
   5_Report.py               # Worst-performers report
   6_Export_Pack.py          # Weak-item study pack generator
-  7_AI_Agent.py             # GPT-4o chat agent with DB tool calls
+  7_AI_Agent.py             # GPT chat agent with DB tool calls
+  8_Explainers.py           # Interactive grammar widgets
+  9_Chat_Import.py          # Tutor-chat paste → triage → review → enrich → DB
 german_pipeline/
   storage.py                # SQLite schema, CRUD, stats queries
   drills.py                 # MCQ and typed-answer drill logic
   grade.py                  # Answer grading helpers
   ingest_export.py          # File parsing + DB import pipeline
   agent.py                  # Agent tool definitions + run_chat()
+  chat_import.py            # Chat pre-clean, LLM triage, DB duplicate check, row building
 src/
   anki_vocab_export.py      # Standalone script version of the pipeline
-  vocab_export_core.py      # GPT-4o enrichment core (used by pages)
+  vocab_export_core.py      # GPT enrichment core (used by pages)
   cache_utils.py            # .xlsx cache validation helpers
 assets/
   fonts/                    # Bundled DejaVu Sans TTF (PDF Unicode rendering)
@@ -119,7 +153,7 @@ bash scripts/regen_golden.sh
 bash scripts/regen_golden.sh --verify
 ```
 
-Verification checks row count, column names, and source word coverage. Exact diffing is intentionally skipped — GPT-4o is non-deterministic.
+Verification checks row count, column names, and source word coverage. Exact diffing is intentionally skipped — GPT is non-deterministic.
 
 <details>
 <summary>Manual fallback (if the helper script is not available)</summary>
@@ -148,7 +182,7 @@ Verification checks row count, column names, and source word coverage. Exact dif
 Dependencies are managed via `environment.yml`. Key packages:
 
 - `streamlit>=1.35` — UI framework
-- `openai` — GPT-4o API client
+- `openai` — OpenAI API client (model set via `OPENAI_MODEL`, see below)
 - `python-docx` — DOCX export
 - `fpdf2` — PDF export (Unicode via bundled DejaVu Sans)
 - `plotly>=5.0` — Charts

@@ -1,5 +1,5 @@
 """
-pages/7_AI_Agent.py — AI vocabulary assistant with GPT-4o tool calling.
+pages/7_AI_Agent.py — AI vocabulary assistant with OpenAI tool calling.
 
 Provides a chat interface where users can ask questions about their
 vocabulary database.  The model calls predefined tool functions to
@@ -23,9 +23,9 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from openai import OpenAI
+from openai import OpenAIError
 
-from german_pipeline import storage
+from german_pipeline import llm, storage
 from german_pipeline.agent import ChatResult, run_chat
 from ui_utils import get_db_path, open_db
 
@@ -545,41 +545,28 @@ def _display_messages(messages: list[dict]) -> list[dict]:
 
 
 def _generate_conversation_title(prompt: str) -> str:
-    """Generate a short 3-6 word conversation title via gpt-4o-mini.
+    """Generate a short 3-6 word conversation title with the "fast" model.
 
     Falls back to a truncated prompt if the API call fails.
-    Uses gpt-4o-mini for cost efficiency (~0.01 cent per title).
+    Model: OPENAI_FAST_MODEL (defaults to OPENAI_MODEL), see german_pipeline.llm.
     """
     fallback = prompt[:40].strip()
     if len(prompt) > 40:
         fallback += "…"
     try:
-        import os
-
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            return fallback
-        client = OpenAI(api_key=api_key)
-        resp = client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Generate a short conversation title (3-6 words) for a "
-                        "chat sidebar. The title should summarize the user's "
-                        "request concisely, like a chat subject line. "
-                        "Do NOT use quotes. Do NOT use full sentences. "
-                        "Examples: 'B1 emotion vocabulary', 'Konjunktiv II examples', "
-                        "'Image text extraction'. Reply with ONLY the title."
-                    ),
-                },
-                {"role": "user", "content": prompt},
-            ],
-            max_tokens=20,
-            temperature=0.3,
+        # No max_tokens / temperature: reasoning models reject or mis-handle them.
+        title = llm.complete(
+            "Generate a short conversation title (3-6 words) for a "
+            "chat sidebar. The title should summarize the user's "
+            "request concisely, like a chat subject line. "
+            "Do NOT use quotes. Do NOT use full sentences. "
+            "Examples: 'B1 emotion vocabulary', 'Konjunktiv II examples', "
+            "'Image text extraction'. Reply with ONLY the title.",
+            prompt,
+            purpose="fast",
+            reasoning_effort="none",
         )
-        title = resp.choices[0].message.content.strip().strip('"').strip("'")
+        title = title.strip().splitlines()[0].strip().strip('"').strip("'") if title.strip() else ""
         # Safety: cap at 50 chars
         if len(title) > 50:
             title = title[:47] + "…"
@@ -1010,9 +997,13 @@ if _prompt:
         chat_result = ChatResult()
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
-                response_text = st.write_stream(
-                    run_chat(con, openai_messages, chat_result)
-                )
+                try:
+                    response_text = st.write_stream(
+                        run_chat(con, openai_messages, chat_result)
+                    )
+                except (llm.LLMError, OpenAIError) as e:
+                    st.error(str(llm.friendly_error(e)))
+                    st.stop()
             _copy_button(
                 chat_result.assistant_content, key="copy_stream_resp"
             )

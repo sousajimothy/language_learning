@@ -34,7 +34,10 @@ output/               # Generated exports (gitignored in practice)
   *.xlsx              # Full vocabulary tables (timestamped, used as API cache)
   add/                # Manually curated TSV files by card type
   anki_decks/         # Pre-downloaded .apkg deck files
+word_trees/           # Wortbäume: standalone static web app (verb prefix trees + spaced repetition)
 ```
+
+`word_trees/` has no build step and no dependencies (plain HTML/CSS/JS). All content is in `word_trees/data.js`; run `node word_trees/validate.js` after editing it, then `python cli.py word-tree-audio` to create German audio for new or changed text (`german_pipeline/tts.py`; clips in `word_trees/audio/`, looked up via `audio/manifest.js`). See `word_trees/README.md`.
 
 ## Core Workflow
 
@@ -43,7 +46,7 @@ The main workflow is in [src/anki_vocab_export.py](src/anki_vocab_export.py) and
 **Pipeline:**
 1. User pastes raw German words/phrases into `raw_text`
 2. `clean_text()` splits into a list, stripping blank lines
-3. `get_vocabulary_data()` calls GPT-4o with a structured JSON prompt, returning 5 fields per phrase: `deutsch`, `deutsch_mit_artikel`, `englisch`, `afrikaans`, `hinweise`
+3. `get_vocabulary_data()` calls the configured OpenAI model (`OPENAI_MODEL`, via `german_pipeline/llm.py`) with a structured JSON prompt, returning 5 fields per phrase: `deutsch`, `deutsch_mit_artikel`, `englisch`, `afrikaans`, `hinweise`
 4. Result is saved to a timestamped `.xlsx` (full data) and `.tsv` (Anki import)
 5. **Caching**: if the `.xlsx` for the current session already exists, the API call is skipped and data is loaded from disk instead
 

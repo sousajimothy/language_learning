@@ -1,7 +1,7 @@
 """
 german_pipeline.agent
 ~~~~~~~~~~~~~~~~~~~~~
-GPT-4o agent with function calling for vocabulary exploration.
+OpenAI agent with function calling for vocabulary exploration.
 
 Provides a bounded set of tool functions that query the practice database
 and a streaming chat loop that handles multi-round tool calls.  The model
@@ -22,37 +22,14 @@ Design notes
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Generator
 
-from dotenv import load_dotenv
-from openai import OpenAI
+from german_pipeline import llm, storage
 
-from german_pipeline import storage
-
-load_dotenv()
-
-# ---------------------------------------------------------------------------
-# OpenAI client (lazy singleton — same pattern as src/vocab_export_core.py)
-# ---------------------------------------------------------------------------
-
-_client: OpenAI | None = None
-
-
-def _get_client() -> OpenAI:
-    """Return a lazily-initialised OpenAI client."""
-    global _client
-    if _client is None:
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            raise RuntimeError(
-                "OPENAI_API_KEY not found in environment. "
-                "Add it to .env at the repo root."
-            )
-        _client = OpenAI(api_key=api_key)
-    return _client
+# The OpenAI client, model choice (OPENAI_AGENT_MODEL / OPENAI_MODEL) and error
+# messages live in german_pipeline.llm.
 
 
 # ---------------------------------------------------------------------------
@@ -591,15 +568,18 @@ def run_chat(
     str
         Text chunks for streaming display.
     """
-    client = _get_client()
     full_messages = [{"role": "system", "content": SYSTEM_PROMPT}] + messages
 
     for _round in range(_MAX_TOOL_ROUNDS + 1):
-        stream = client.chat.completions.create(
-            model="gpt-4o",
+        # reasoning_effort="none": newer reasoning models (e.g. gpt-6-luna) only
+        # allow function calling on Chat Completions with it; models that don't
+        # know the parameter get it dropped automatically by llm.create().
+        stream = llm.create(
+            purpose="agent",
             messages=full_messages,
             tools=TOOLS_SCHEMA,
             stream=True,
+            reasoning_effort="none",
         )
 
         content_parts: list[str] = []

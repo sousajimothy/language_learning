@@ -297,7 +297,7 @@ def home_page() -> None:
     )
 
     pages = [
-        ("📝", "Vocab Export",  "Paste German words → GPT-4o enrichment → Anki TSV download.",        "pages/1_Vocab_Export.py"),
+        ("📝", "Vocab Export",  "Paste German words → GPT enrichment → Anki TSV download.",        "pages/1_Vocab_Export.py"),
         ("📥", "Import",        "Upload a vocab file and add it to the practice database.",            "pages/2_Import.py"),
         ("🎓", "Practice",      "Interactive drill sessions — translate, articles, cloze, MCQ.",       "pages/3_Practice.py"),
         ("📊", "Stats",         "Accuracy trends, performance heatmaps, and vocabulary analytics.",    "pages/4_Stats.py"),
@@ -305,6 +305,7 @@ def home_page() -> None:
         ("📦", "Export Pack",   "Generate a focused study pack from your weakest-scored items.",       "pages/6_Export_Pack.py"),
         ("🤖", "AI Agent",     "Chat with an AI assistant about your German vocabulary and progress.", "pages/7_AI_Agent.py"),
         ("💡", "Explainers",  "Interactive grammar widgets — start with Konjunktiv II.",              "pages/8_Explainers.py"),
+        ("💬", "Chat Import", "Paste a tutor chat → auto-sorted, deduped, enriched into your DB.",    "pages/9_Chat_Import.py"),
     ]
 
     row1, row2, row3 = pages[:3], pages[3:6], pages[6:]
@@ -338,6 +339,7 @@ pg = st.navigation([
     st.Page("pages/6_Export_Pack.py",    title="Export Pack",  icon="📦"),
     st.Page("pages/7_AI_Agent.py",     title="AI Agent",     icon="🤖"),
     st.Page("pages/8_Explainers.py",  title="Explainers",  icon="💡"),
+    st.Page("pages/9_Chat_Import.py", title="Chat Import", icon="💬"),
 ])
 
 pg.run()
