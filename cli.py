@@ -7,6 +7,8 @@ Usage:
     python cli.py import-table --path FILE --source LABEL [--format {pipeline,anki}] [--db PATH]
       FILE may be .tsv / .csv / .xlsx (pipeline mode) or .tsv/.csv (anki mode)
       Stored source label is automatically prefixed: pipeline:<LABEL> or anki:<LABEL>
+    python cli.py import-word-trees [--db PATH] [--dry-run] [--no-backup]
+      Word-tree verbs (word_trees/data.js) as practice items under source 'word_trees'
     python cli.py practice    [--db PATH] [--n N] [--source LABEL] [--source-prefix PREFIX]
                               [--seed INT] [--mode MODE]
     python cli.py stats      [--db PATH] [--days N] [--source LABEL] [--source-prefix PREFIX]
@@ -644,6 +646,76 @@ def word_tree_audio(
         for t, err in report.failed.items():
             typer.echo(f"  {t}: {err}", err=True)
         raise typer.Exit(code=1)
+
+
+@app.command("import-word-trees")
+def import_word_trees(
+    db: Path = typer.Option(_DEFAULT_DB, "--db", help="Path to the SQLite database file.",
+                            show_default=True),
+    dry_run: bool = typer.Option(False, "--dry-run",
+                                 help="Show what would be inserted/updated; write nothing."),
+    no_backup: bool = typer.Option(False, "--no-backup",
+                                   help="Skip the DB backup before a real run."),
+) -> None:
+    """Import the word-tree verbs (word_trees/data.js) as practice items.
+
+    Each prefixed verb becomes a vocab item under the 'word_trees' source with
+    its curated example sentence for the gap-fill drill. Re-running updates
+    changed verbs and never duplicates them. Practise them with
+    --source word_trees (or 'All sources' in the app).
+    """
+    from german_pipeline import word_trees
+
+    try:
+        rows = word_trees.vocab_rows()
+    except (RuntimeError, OSError) as exc:
+        typer.echo(f"❌ Could not read word_trees/data.js: {exc}", err=True)
+        raise typer.Exit(code=1)
+
+    if dry_run:
+        if not db.exists():
+            typer.echo(f"❌ DB not found: {db}", err=True)
+            raise typer.Exit(code=1)
+        con = _open_readonly(db)
+    else:
+        db.parent.mkdir(parents=True, exist_ok=True)
+        if db.exists() and not no_backup:
+            typer.echo(f"💾 Backup: {_backup_db(db, 'before-word-trees')}")
+        con = storage.connect(db)
+    try:
+        if not dry_run:
+            storage.init_db(con)
+        report = word_trees.import_vocab(con, rows, dry_run=dry_run)
+        if not dry_run and (report.inserted or report.updated):
+            data_js = word_trees.DATA_JS
+            storage.record_import(
+                con, ts=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+                file_path=str(data_js.relative_to(word_trees.ROOT)),
+                file_mtime=data_js.stat().st_mtime,
+                file_hash=hashlib.sha256(data_js.read_bytes()).hexdigest(),
+                format="word_trees", source=word_trees.SOURCE, rows_read=len(rows),
+                inserted=len(report.inserted), updated=len(report.updated),
+                skipped=report.unchanged)
+    finally:
+        con.close()
+
+    head = "🔍 Dry run — nothing written" if dry_run else "✅ Imported"
+    typer.echo(f"{head}: {len(rows)} word-tree verbs → source '{word_trees.SOURCE}'")
+    typer.echo(f"   {'Would insert' if dry_run else 'Inserted':<12} : {len(report.inserted)}")
+    typer.echo(f"   {'Would update' if dry_run else 'Updated':<12} : {len(report.updated)}")
+    typer.echo(f"   {'Unchanged':<12} : {report.unchanged}")
+    if dry_run:
+        for w in report.inserted:
+            typer.echo(f"  + {w}")
+        for w in report.updated:
+            typer.echo(f"  ~ {w}")
+    if report.updated and not dry_run:
+        typer.echo("   Changed: " + ", ".join(report.updated))
+    if report.missing:
+        typer.echo(f"   ⚠️  In the DB but no longer in data.js (kept): {', '.join(report.missing)}")
+    if report.elsewhere:
+        typer.echo(f"   ℹ️  Also in other sources ({len(report.elsewhere)}): "
+                   + ", ".join(f"{w} [{s}]" for w, s in report.elsewhere))
 
 
 @app.command("import-table")

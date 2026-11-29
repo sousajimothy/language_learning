@@ -139,6 +139,17 @@ SQLite database at `output/german.db` (gitignored).
 | `conversations` | AI Agent conversation history |
 | `chat_messages` | Individual chat messages with tool-call payloads |
 
+### Word-tree verbs as practice items
+
+The 127 prefixed verbs from the Wortbäume (`word_trees/data.js`) can be added to `vocab_items` under the `word_trees` source, each with its curated example sentence for the gap-fill drill. Separable verbs get two gaps (`____ ich um zehn Uhr ____` → `stehe auf`). Re-running updates changed verbs and never duplicates them; verbs removed from `data.js` stay in the DB with their history. Needs Node.js.
+
+```bash
+micromamba run -n language_learning_env python cli.py import-word-trees --dry-run   # show what would change
+micromamba run -n language_learning_env python cli.py import-word-trees             # backs up the DB first
+```
+
+Practise them by choosing `word_trees` (or *All sources*) as the vocabulary source, or `python cli.py practice --source word_trees`.
+
 ---
 
 ## Golden Outputs (Regression Baseline)

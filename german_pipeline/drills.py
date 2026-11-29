@@ -176,6 +176,11 @@ def _make_cloze_from_example(item: dict) -> tuple[str, str] | None:
         target = (ex.get("cloze") or "").strip()
         if not de or not target:
             continue
+        if CLOZE_PART_SEP.strip() in target:
+            made = _make_multi_gap(de, target, item)
+            if made:
+                return made
+            continue
         idx = de.lower().find(target.lower())
         if idx == -1:
             continue
@@ -188,6 +193,42 @@ def _make_cloze_from_example(item: dict) -> tuple[str, str] | None:
             prompt = f"{prompt}\n  ({en})"
         return prompt, gold
     return None
+
+
+#: Separates the parts of a multi-gap cloze target, e.g. ``"stehe … auf"``
+#: for the separable verb in "Am Wochenende stehe ich erst um zehn Uhr auf."
+#: (issue #30, word-tree verbs).
+CLOZE_PART_SEP: str = " … "
+
+
+def _make_multi_gap(de: str, target: str, item: dict) -> tuple[str, str] | None:
+    """Blank every part of a multi-part cloze *target* in *de*, in order.
+
+    Each part must occur as a whole word (case-insensitive) after the
+    previous one.  The gold answer is the parts joined by spaces, so for
+    ``"stehe … auf"`` the user types ``stehe auf``.  Returns ``None`` when a
+    part is missing or nothing is left to infer from.
+    """
+    parts =[p.strip() for p in target.split(CLOZE_PART_SEP.strip()) if p.strip()]
+    if len(parts) < 2:
+        return None
+    pos, spans = 0, []
+    for part in parts:
+        m = re.compile(rf"(?<!\w){re.escape(part)}(?!\w)", re.IGNORECASE).search(de, pos)
+        if m is None:
+            return None
+        spans.append(m.span())
+        pos = m.end()
+    prompt, last = "", 0
+    for start, end in spans:
+        prompt += de[last:start] + "____"
+        last = end
+    prompt += de[last:]
+    if not prompt.replace("____", "").strip(" .,!?;:"):
+        return None
+    gold = " ".join(de[s:e] for s, e in spans)            # original casing
+    hint = ", ".join(x for x in ((item.get("en") or "").strip(), f"{len(spans)} words") if x)
+    return f"{prompt}\n  ({hint})", gold
 
 
 def _make_cloze_from_item(item: dict) -> tuple[str, str] | None:
