@@ -32,7 +32,9 @@ Drill types
 
     Target selection: ``de_mit_artikel`` (article + noun for nouns, or
     whatever key phrase was stored) when it appears verbatim in ``de``.
-    If it is absent, no cloze is generated for that item.
+    Otherwise the drill falls back to the item's stored example sentences
+    (``item["examples"]``, each with a ``cloze`` target, see #39); with no
+    usable example, no cloze is generated for that item.
 
 ``"mcq_en_to_de"``
     Prompt: "Which German matches: {en}?" with four labelled options (A–D).
@@ -150,7 +152,46 @@ def _is_sentence_eligible(item: dict) -> bool:
 
 
 def _make_cloze(item: dict) -> tuple[str, str] | None:
-    """Try to generate a cloze (fill-in-the-blank) drill for *item*.
+    """Cloze drill for *item*: from its own ``de`` sentence when possible,
+    otherwise from one of its stored example sentences.
+
+    Returns ``(prompt, gold_answer)`` or ``None``.  See
+    :func:`_make_cloze_from_item` and :func:`_make_cloze_from_example`.
+    """
+    return _make_cloze_from_item(item) or _make_cloze_from_example(item)
+
+
+def _make_cloze_from_example(item: dict) -> tuple[str, str] | None:
+    """Cloze drill built from ``item["examples"]`` (issue #39).
+
+    Each example is ``{"de": sentence, "cloze": target, ...}`` where *target*
+    is the exact substring of the sentence that realises the item (e.g.
+    ``"den Hund"`` in ``"Ich sehe den Hund."``).  The first example whose
+    target appears in its sentence (case-insensitive) and leaves some context
+    after blanking is used, so the choice is deterministic and consumes no
+    randomness.  The English hint is the item's own ``en``.
+    """
+    for ex in item.get("examples") or []:
+        de     = (ex.get("de") or "").strip()
+        target = (ex.get("cloze") or "").strip()
+        if not de or not target:
+            continue
+        idx = de.lower().find(target.lower())
+        if idx == -1:
+            continue
+        gold   = de[idx : idx + len(target)]          # original casing
+        prompt = de[:idx] + "____" + de[idx + len(target):]
+        if not prompt.replace("____", "").strip(" .,!?;:"):
+            continue                                   # nothing left to infer from
+        en = (item.get("en") or "").strip()
+        if en:
+            prompt = f"{prompt}\n  ({en})"
+        return prompt, gold
+    return None
+
+
+def _make_cloze_from_item(item: dict) -> tuple[str, str] | None:
+    """Try to generate a cloze (fill-in-the-blank) drill from *item*'s own ``de``.
 
     Returns ``(prompt, gold_answer)`` where *prompt* is the ``de`` sentence
     with the target substring replaced by ``"____"``, or ``None`` when cloze

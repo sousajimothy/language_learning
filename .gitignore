@@ -27,6 +27,7 @@ output/*_full_vocab_export.xlsx
 output/study_pack_*.tsv
 output/study_pack_*.csv
 output/german.db
+output/backups/
 
 # Large pre-downloaded Anki deck files
 output/anki_decks/*.apkg
