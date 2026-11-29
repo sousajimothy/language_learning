@@ -8,10 +8,23 @@ Grading strategy
 **Article drills** are always graded with strict normalised equality — the
 user either knows the article or they don't.
 
-**Short ``en_to_de`` answers** (normalised gold length
-< ``_STRICT_LENGTH_THRESHOLD`` characters) also use strict equality, because
-minor character differences in a short word are genuine mistakes, not
-transcription noise.
+**Umlauts and ß** (typed drills, issue #33): writing ``ae``/``oe``/``ue``
+for ``ä``/``ö``/``ü`` or ``ss`` for ``ß`` is accepted (``"Tuer"`` for
+``"Tür"``) and flagged.  A missing, extra or wrong umlaut/ß is a mistake
+(``"Tur"``, ``"schon"`` for ``"schön"``, ``"Mütter"`` for ``"Mutter"``):
+umlauts change meaning and plural forms in German.
+
+**Small typos** (``en_to_de`` and ``cloze``, issue #33): a word of at least
+``_TYPO_MIN_LEN`` letters may have one slip (two from ``_TYPO_TWO_LEN``
+letters) — a wrong, missing, extra or swapped letter — and still count as
+correct, flagged ``"typo"``.  Shorter words (articles, pronouns, ``auf``)
+must be exact, the last ``_TYPO_FIXED_END`` letters of each word must match
+(endings carry the grammar: ``Katze``/``Katzen``, ``stehe``/``steht``), and
+a slip that touches an umlaut or ß is an umlaut mistake, not a typo.
+
+**Other short answers** (normalised gold length
+< ``_STRICT_LENGTH_THRESHOLD`` characters) use strict equality, because
+other character differences in a short answer are genuine mistakes.
 
 **Long ``en_to_de`` answers** (normalised gold ≥ threshold) use fuzzy
 similarity via ``difflib.SequenceMatcher`` so that small typos or punctuation
@@ -28,6 +41,11 @@ Error tags
                  the near-miss threshold.
 ``"article"``    Wrong article on an ``"article"`` drill.
 ``"near_miss"``  Fuzzy answer in the near-miss band (0.80 ≤ ratio < 0.92).
+``"typo"``       Correct with a small typo (show the right spelling).
+``"umlaut"``     Umlaut/ß issue: correct when written as ae/oe/ue/ss,
+                 otherwise a mistake.
+
+:func:`feedback_note` turns the tags into one short line for any UI.
 """
 
 from __future__ import annotations
@@ -48,16 +66,86 @@ _CORRECT_RATIO: float = 0.92
 #: Fuzzy-match ratio at or above which an answer is counted as a near miss.
 _NEAR_MISS_RATIO: float = 0.80
 
+#: Shortest word (letters) that may contain a typo; shorter words must be exact.
+_TYPO_MIN_LEN: int = 5
+
+#: Words at least this long may contain two typos.
+_TYPO_TWO_LEN: int = 10
+
+#: Trailing letters of a word that must match (German endings carry grammar).
+_TYPO_FIXED_END: int = 2
+
+#: Drill types whose typed answers get typo tolerance.
+_TYPO_DRILLS: frozenset[str] = frozenset({"en_to_de", "cloze"})
+
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
 
 _WHITESPACE_RE: re.Pattern[str] = re.compile(r"\s+")
 
+_UMLAUTS = "äöüß"
+_TRANSLIT = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+
 
 def _normalize(s: str) -> str:
-    """Strip, collapse internal whitespace, and casefold *s*."""
-    return _WHITESPACE_RE.sub(" ", s.strip()).casefold()
+    """Strip, collapse internal whitespace, and lower-case *s*.
+
+    ``lower()`` rather than ``casefold()`` so that ``ß`` survives and can be
+    told apart from ``ss`` (casefold turns ``ß`` into ``ss``).
+    """
+    return _WHITESPACE_RE.sub(" ", s.strip()).lower()
+
+
+def _translit(s: str) -> str:
+    """ä → ae, ö → oe, ü → ue, ß → ss (the accepted way to type without them)."""
+    return s.translate(_TRANSLIT)
+
+
+def _strip_umlauts(s: str) -> str:
+    """Key that ignores umlaut dots (``schön`` = ``schon`` = ``schoen``);
+    ``ß`` counts as ``ss``."""
+    s = _translit(s)
+    for a, b in (("ae", "a"), ("oe", "o"), ("ue", "u")):
+        s = s.replace(a, b)
+    return s
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """Optimal string alignment distance: insert, delete, substitute, swap."""
+    prev2: list[int] = []
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            cost = a[i - 1] != b[j - 1]
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+        prev2, prev = prev, cur
+    return prev[-1]
+
+
+def _typo_check(gold: str, user: str) -> str | None:
+    """``"typo"`` when *user* is *gold* with small slips, ``"umlaut"`` when a
+    slip touches an umlaut/ß, else ``None``.  Both are normalised already."""
+    g_words, u_words = gold.split(" "), user.split(" ")
+    if len(g_words) != len(u_words):
+        return None
+    umlaut = False
+    for g, u in zip(g_words, u_words):
+        if _translit(g) == _translit(u):
+            continue
+        if len(g) < _TYPO_MIN_LEN or g[-_TYPO_FIXED_END:] != u[-_TYPO_FIXED_END:]:
+            return None
+        allowed = 2 if len(g) >= _TYPO_TWO_LEN else 1
+        if _edit_distance(g, u) > allowed:
+            return None
+        ops = difflib.SequenceMatcher(None, g, u, autojunk=False).get_opcodes()
+        if any(tag != "equal" and any(c in _UMLAUTS for c in g[i1:i2] + u[j1:j2])
+               for tag, i1, i2, j1, j2 in ops):
+            umlaut = True
+    return "umlaut" if umlaut else "typo"
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +162,7 @@ def grade(
     Parameters
     ----------
     drill_type:
-        One of ``"en_to_de"``, ``"article"``.
+        One of ``"en_to_de"``, ``"article"``, ``"cloze"``.
     gold_answer:
         The expected correct answer (as returned by ``drills.pick_drill``).
     user_answer:
@@ -90,6 +178,8 @@ def grade(
         * ``""``          correct answer, or incorrect below near-miss
         * ``"article"``   wrong article drill answer
         * ``"near_miss"`` fuzzy answer in the 0.80 – 0.92 band
+        * ``"typo"``      correct with a small typo
+        * ``"umlaut"``    umlaut/ß issue (correct if written ae/oe/ue/ss)
 
         ``similarity`` — ``float`` in [0, 1] when a
         ``SequenceMatcher`` ratio was computed (fuzzy mode, non-exact
@@ -107,6 +197,20 @@ def grade(
     if drill_type == "article":
         return False, "article", None
 
+    # ── Umlauts / ß: ae-oe-ue-ss accepted, missing or wrong ones not ──────
+    if _translit(norm_gold) == _translit(norm_user):
+        return True, "umlaut", None
+    if _strip_umlauts(norm_gold) == _strip_umlauts(norm_user):
+        return False, "umlaut", None
+
+    # ── Small typos in typed words ────────────────────────────────────────
+    if drill_type in _TYPO_DRILLS:
+        slip = _typo_check(norm_gold, norm_user)
+        if slip == "typo":
+            return True, "typo", None
+        if slip == "umlaut":
+            return False, "umlaut", None
+
     # ── Short answers: strict equality only ───────────────────────────────
     if len(norm_gold) < _STRICT_LENGTH_THRESHOLD:
         return False, "", None
@@ -121,3 +225,19 @@ def grade(
         return False, "near_miss", ratio
 
     return False, "", ratio
+
+
+def feedback_note(is_correct: bool, error_tags: str, expected: str) -> str | None:
+    """One short line explaining a flagged answer, or ``None``.
+
+    Shared by the phone app (through the API), the Practice page and the CLI
+    so every UI words typo and umlaut feedback the same way.
+    """
+    tags = set((error_tags or "").split())
+    if "typo" in tags and is_correct:
+        return f"Accepted with a small typo. Spelling: {expected}"
+    if "umlaut" in tags:
+        if is_correct:
+            return f"Accepted. With umlauts/ß it's written: {expected}"
+        return f"Watch the umlauts and ß: {expected}"
+    return None

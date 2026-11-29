@@ -1,0 +1,371 @@
+/* Phone app: today's session (issue #33).
+ *
+ * A thin client over the practice API (german_pipeline/api.py):
+ *   GET  /queue    today's plan and drills (scheduling lives in the engine)
+ *   POST /answers  grades the answer, saves the attempt and the schedule
+ * Nothing is graded or scheduled here.
+ */
+(() => {
+  'use strict';
+
+  const app = document.getElementById('app');
+  const EXTRA_N = 10;
+  const DRILL_LABEL = {
+    en_to_de: 'Translate', article: 'Article', cloze: 'Fill the gap',
+    mcq_en_to_de: 'Choose', mcq_article: 'Article',
+  };
+  const UMLAUT_KEYS = ['ä', 'ö', 'ü', 'ß'];
+
+  const S = { items: [], i: 0, results: [], extra: false, busy: false, shownAt: 0 };
+
+  // ───────────── Helpers ─────────────
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null) continue;
+      if (typeof v === 'boolean') {
+        if (k in el) el[k] = v;
+        else if (v) el.setAttribute(k, '');
+      } else if (k === 'class') el.className = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v);
+    }
+    for (const kid of kids.flat()) {
+      if (kid == null || kid === false) continue;
+      el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    }
+    return el;
+  }
+
+  function show(...nodes) {
+    app.replaceChildren(...nodes);
+    window.scrollTo(0, 0);
+  }
+
+  async function api(path, body) {
+    const opts = body === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    };
+    const r = await fetch(path, opts);
+    if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+    return r.json();
+  }
+
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
+
+  function greeting() {
+    const hr = new Date().getHours();
+    return hr < 11 ? 'Guten Morgen' : hr < 18 ? 'Guten Tag' : 'Guten Abend';
+  }
+
+  function longDate(iso) {
+    const d = new Date(iso + 'T12:00:00');
+    return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+
+  // "Am Wochenende ____ ich …\n  (to get up, 2 words)" → gap spans + hint line.
+  function promptParts(prompt) {
+    const [main, ...rest] = String(prompt).split('\n');
+    const hint = rest.join(' ').trim().replace(/^\((.*)\)$/, '$1');
+    const pieces = main.split('____');
+    const nodes = [];
+    pieces.forEach((p, i) => {
+      if (i) nodes.push(h('span', { class: 'gap', 'aria-label': 'gap' }));
+      nodes.push(p);
+    });
+    return { nodes, hint };
+  }
+
+  function ring(done, total) {
+    const r = 40, c = 2 * Math.PI * r;
+    const frac = total ? Math.min(1, done / total) : 0;
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 100 100');
+    svg.setAttribute('class', 'ring');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML =
+      `<circle class="track" cx="50" cy="50" r="${r}"/>` +
+      `<circle class="fill" cx="50" cy="50" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - frac)}"/>` +
+      `<text x="50" y="50">${Math.round(frac * 100)}%</text>`;
+    return svg;
+  }
+
+  // ───────────── Screens ─────────────
+  function showError(message, retry) {
+    show(h('div', { class: 'card' },
+      h('p', { class: 'verdict' }, 'Can’t reach the practice server'),
+      h('p', { class: 'muted' }, 'Is the PC on and the API running? Your answers so far are saved.'),
+      h('p', { class: 'error' }, message),
+      h('button', { class: 'btn primary block', type: 'button', onclick: retry }, 'Try again'),
+    ));
+  }
+
+  async function home() {
+    show(h('p', { class: 'loading' }, 'Loading today’s plan…'));
+    let q;
+    try {
+      q = await api('/queue');
+    } catch (e) {
+      return showError(e.message, home);
+    }
+    const p = q.plan;
+    const parts = [];
+    parts.push(h('h1', { class: 'hello' }, greeting()));
+    parts.push(h('p', { class: 'date' }, longDate(q.date)));
+
+    parts.push(h('div', { class: 'ring-row' },
+      ring(p.done_today, p.planned_today),
+      h('div', { class: 'ring-label' },
+        h('b', {}, String(p.done_today)), ` of ${plural(p.planned_today, 'item')} done today`),
+    ));
+
+    if (p.welcome_back && !p.done_today) {
+      parts.push(h('p', { class: 'note' },
+        h('b', {}, 'Welcome back! '),
+        'Today starts with a few words you know well, and no new words. The rest is spread over the next days.'));
+    }
+
+    if (p.done_for_today) {
+      parts.push(h('p', { class: 'note done' },
+        h('b', {}, 'Done for today. '),
+        `You practised ${plural(p.done_today, 'item')} today. Anything more is a bonus.`));
+      parts.push(h('div', { class: 'stack' },
+        h('button', { class: 'btn primary block', type: 'button', onclick: keepGoing },
+          `Keep going (${EXTRA_N} more)`)));
+    } else if (q.count) {
+      const chips = [];
+      if (p.reviews_left) chips.push(h('li', { class: 'chip' }, `${p.reviews_left} to review`));
+      if (p.new_left) chips.push(h('li', { class: 'chip new' }, `${p.new_left} new`));
+      parts.push(h('ul', { class: 'chips', 'aria-label': 'Today’s plan' }, chips));
+      parts.push(h('button', { class: 'btn primary block', type: 'button', autofocus: true,
+        onclick: () => start(q.items, false) },
+        p.done_today ? `Continue · ${q.count} left` : `Start · ${plural(q.count, 'item')}`));
+    } else {
+      parts.push(h('p', { class: 'note' }, 'Nothing to practise right now. Import some words on the PC first.'));
+    }
+    show(h('div', { class: 'card' }, parts));
+  }
+
+  async function keepGoing() {
+    show(h('p', { class: 'loading' }, 'Picking a few more…'));
+    let q;
+    try {
+      q = await api(`/queue?extra=true&n=${EXTRA_N}`);
+    } catch (e) {
+      return showError(e.message, keepGoing);
+    }
+    if (!q.count) return home();
+    start(q.items, true);
+  }
+
+  function start(items, extra) {
+    Object.assign(S, { items, i: 0, results: [], extra, busy: false });
+    question();
+  }
+
+  function sessionTop() {
+    const n = S.items.length;
+    return h('div', { class: 'session-top' },
+      h('button', { class: 'icon-btn close-btn', type: 'button', 'aria-label': 'End session',
+        title: 'End session', onclick: () => (S.results.length ? summary() : home()) },
+        '✕'),
+      h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(n),
+        'aria-valuenow': String(S.i) },
+        h('span', { style: `width:${(S.i / n) * 100}%` })),
+      h('span', { class: 'count' }, `${Math.min(S.i + 1, n)} / ${n}`),
+    );
+  }
+
+  function question() {
+    const it = S.items[S.i];
+    const { nodes, hint } = promptParts(it.prompt);
+    const isMcq = Array.isArray(it.choices) && it.choices.length;
+    const tags = [h('span', { class: 'tag' }, DRILL_LABEL[it.drill_type] || 'Drill')];
+    if (it.box === null) tags.push(h('span', { class: 'tag new' }, 'New word'));
+
+    const card = h('div', { class: 'card' },
+      h('div', { class: 'tags' }, tags),
+      h('p', { class: 'prompt', lang: it.drill_type === 'en_to_de' || it.drill_type === 'mcq_en_to_de' ? 'en' : 'de' }, nodes),
+      hint ? h('p', { class: 'hint' }, hint) : null,
+    );
+
+    let focusEl;
+    if (isMcq) {
+      const opts = it.choices.map((c, k) => h('button', {
+        class: 'opt', type: 'button', 'data-choice': c, onclick: () => submit(c),
+      }, h('span', { class: 'k' }, String(k + 1)), h('span', { class: 't', lang: 'de' }, c)));
+      card.append(h('div', { class: 'options' }, opts));
+    } else {
+      const input = h('input', {
+        class: 'answer', type: 'text', name: 'answer', lang: 'de', autocomplete: 'off',
+        autocapitalize: 'off', autocorrect: 'off', spellcheck: false, enterkeyhint: 'done',
+        'aria-label': 'Your answer', placeholder: 'Type the German…',
+      });
+      const keys = UMLAUT_KEYS.map((ch) => h('button', {
+        class: 'key', type: 'button', tabindex: '-1', 'aria-label': `Insert ${ch}`,
+        onmousedown: (e) => e.preventDefault(),          // keep the keyboard open
+        onclick: () => insertAtCaret(input, ch),
+      }, ch));
+      const form = h('form', {
+        class: 'answer-form', onsubmit: (e) => { e.preventDefault(); submit(input.value); },
+      },
+        input,
+        h('div', { class: 'keys' }, keys),
+        h('div', { class: 'form-row' },
+          h('button', { class: 'btn ghost', type: 'button', onclick: () => submit('') }, 'Don’t know'),
+          h('button', { class: 'btn primary', type: 'submit' }, 'Check')),
+      );
+      card.append(form);
+      focusEl = input;
+    }
+    card.append(h('div', { class: 'slot' }));
+    show(sessionTop(), card);
+    if (focusEl) focusEl.focus();
+    S.shownAt = performance.now();
+  }
+
+  function insertAtCaret(input, ch) {
+    const a = input.selectionStart ?? input.value.length;
+    const b = input.selectionEnd ?? input.value.length;
+    input.value = input.value.slice(0, a) + ch + input.value.slice(b);
+    input.setSelectionRange(a + ch.length, a + ch.length);
+    input.focus();
+  }
+
+  async function submit(answer) {
+    if (S.busy) return;
+    S.busy = true;
+    const it = S.items[S.i];
+    const latency = Math.round(performance.now() - S.shownAt);
+    const controls = app.querySelectorAll('.card button, .card input');
+    controls.forEach((c) => { c.disabled = true; });
+    const slot = app.querySelector('.slot');
+    slot.replaceChildren();
+    let res;
+    try {
+      res = await api('/answers', {
+        vocab_id: it.vocab_id, drill_type: it.drill_type, prompt: it.prompt,
+        answer, latency_ms: latency,
+      });
+    } catch (e) {
+      controls.forEach((c) => { c.disabled = false; });
+      S.busy = false;
+      slot.replaceChildren(h('p', { class: 'error', role: 'alert' },
+        `Couldn’t save the answer (${e.message}). Check the connection and try again.`));
+      return;
+    }
+    S.results.push(res);
+    feedback(it, answer, res, slot);
+  }
+
+  function feedback(it, answer, res, slot) {
+    const near = !res.correct && /\bnear_miss\b/.test(res.error_tags);
+    const kind = res.correct ? 'ok' : near ? 'close' : 'no';
+    const verdict = res.correct ? (res.note ? 'Richtig, nearly perfect' : 'Richtig!')
+      : near ? 'Almost' : 'Not quite';
+
+    // MCQ: mark the right and the chosen option.
+    app.querySelectorAll('.opt').forEach((o) => {
+      const c = o.dataset.choice;
+      if (c === res.expected) o.classList.add('correct');
+      else if (c === answer) o.classList.add('wrong');
+      else o.classList.add('faded');
+    });
+
+    const isMcq = Array.isArray(it.choices) && it.choices.length;
+    const fb = h('div', { class: `feedback ${kind}`, role: 'status' },
+      h('p', { class: 'verdict' }, res.correct ? '✓ ' : '✗ ', verdict),
+      h('p', { class: 'expected', lang: 'de' }, res.expected),
+      !res.correct && !isMcq
+        ? h('p', { class: 'yours' }, answer.trim() ? ['You wrote: ', h('s', { lang: 'de' }, answer.trim())] : 'No answer given.')
+        : null,
+      res.note ? h('p', { class: 'flag' }, res.note) : null,
+      res.example ? h('div', { class: 'example' },
+        h('p', { class: 'de', lang: 'de' }, res.example.de),
+        res.example.en ? h('p', { class: 'en' }, res.example.en) : null) : null,
+      h('p', { class: 'review-label' }, res.review.label),
+    );
+    const last = S.i + 1 >= S.items.length;
+    const next = h('button', { class: 'btn primary block next', type: 'button',
+      onclick: () => { S.i += 1; S.busy = false; last ? summary() : question(); } },
+      last ? 'Finish' : 'Continue');
+    slot.replaceChildren(fb, next);
+    const bar = app.querySelector('.bar > span');
+    if (bar) bar.style.width = `${((S.i + 1) / S.items.length) * 100}%`;
+    next.focus({ preventScroll: true });
+    fb.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  async function summary() {
+    const n = S.results.length;
+    const ok = S.results.filter((r) => r.correct).length;
+    show(h('p', { class: 'loading' }, 'Saving…'));
+    let q = null;
+    try { q = await api('/queue'); } catch (e) { /* summary still useful offline */ }
+    const parts = [
+      h('p', { class: 'muted' }, S.extra ? 'Bonus round done' : 'Session done'),
+      h('p', { class: 'big' }, `${ok} / ${n}`),
+      h('p', { class: 'muted' }, `correct${n - ok ? ` · ${plural(n - ok, 'word')} to see again soon` : ''}`),
+    ];
+    const actions = [];
+    if (q && q.plan.done_for_today) {
+      parts.push(h('p', { class: 'note done' }, h('b', {}, 'Done for today. '),
+        `${plural(q.plan.done_today, 'item')} practised. Anything more is a bonus.`));
+      actions.push(h('button', { class: 'btn primary block', type: 'button', onclick: keepGoing },
+        `Keep going (${EXTRA_N} more)`));
+    } else if (q && q.count) {
+      actions.push(h('button', { class: 'btn primary block', type: 'button',
+        onclick: () => start(q.items, false) }, `Continue today’s plan · ${q.count} left`));
+    }
+    actions.push(h('button', { class: 'btn block', type: 'button', onclick: home }, 'Back to today'));
+    show(h('div', { class: 'card center' }, parts, h('div', { class: 'stack' }, actions)));
+    const first = app.querySelector('.btn');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  // ───────────── Keyboard (desktop nicety) ─────────────
+  document.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLInputElement || e.altKey || e.ctrlKey || e.metaKey) return;
+    const k = Number(e.key);
+    if (k >= 1 && k <= 4) {
+      const opt = app.querySelectorAll('.opt')[k - 1];
+      if (opt && !opt.disabled) opt.click();
+    }
+  });
+
+  // ───────────── Theme ─────────────
+  const THEME_BG = { light: '#f7f3ec', dark: '#15130f' };
+  const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
+  const effectiveTheme = () =>
+    document.documentElement.getAttribute('data-theme') || (darkMQ.matches ? 'dark' : 'light');
+
+  function paintThemeColor() {
+    if (!document.documentElement.getAttribute('data-theme')) return;   // media metas handle "auto"
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+      m.setAttribute('content', THEME_BG[effectiveTheme()]);
+    });
+  }
+
+  document.getElementById('theme-toggle').addEventListener('click', () => {
+    const next = effectiveTheme() === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('phone.theme', next); } catch (e) { /* private mode */ }
+    paintThemeColor();
+  });
+  paintThemeColor();
+
+  // ───────────── Offline app shell ─────────────
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* http on a LAN IP: no SW */ });
+    });
+  }
+
+  document.querySelector('.brand').addEventListener('click', (e) => {
+    e.preventDefault();
+    if (!S.busy) home();
+  });
+
+  home();
+})();

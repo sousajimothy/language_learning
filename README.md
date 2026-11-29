@@ -120,8 +120,9 @@ Run it from the repo root (the DB is `output/german.db` there) or point it at an
 | Endpoint | What it does |
 |---|---|
 | `GET /queue` | Today's plan: at most the daily review goal (default 20, most at-risk first, a short warm-up of easy items after a break of 4+ days), with new items up to the daily cap (default 10, none on the first day back) mixed in after the warm-up: one new item after every two reviews. Same order as the Practice page and `cli.py practice`. `box: null` marks a new item (never answered). Each item has a drill (`drill_type`, `prompt`, `choices` for multiple choice). The answers are not included. `plan` says how far along today is (`done_today`, `remaining`, `done_for_today`, `welcome_back`, `waiting`). When today's plan is done, `items` is empty; `extra=true` gives optional "keep going" items (ready and weak ones). Options: `n` (default: the whole plan; 20 with `extra`), `mode` (`mixed`, `translate`, `articles`, `cloze`, `mcq`), `extra`, `source` or `source_prefix` (default: all sources), `seed`. The goal and cap are set under "Daily goal" on the Practice page (`german_pipeline/daily.py`). |
-| `POST /answers` | Grade one answer, save it to `attempts` and update the item's review box and due date. Body: `vocab_id`, `drill_type`, `prompt` (as received), `answer` (typed text, or the chosen option for multiple choice), optional `latency_ms`. Returns `correct`, `expected`, `error_tags` and the new `review` (`box`, `due_date`, `label`). |
+| `POST /answers` | Grade one answer, save it to `attempts` and update the item's review box and due date. Body: `vocab_id`, `drill_type`, `prompt` (as received), `answer` (typed text, or the chosen option for multiple choice), optional `latency_ms`. Returns `correct`, `expected`, `error_tags`, a `note` on typos and umlaut/ß slips, an `example` sentence (`de`, `en`) when the item has one, and the new `review` (`box`, `due_date`, `label`). |
 | `GET /health` | DB path and schema version. |
+| `GET /` → `/app/` | The phone app (below). |
 
 ```bash
 curl "http://127.0.0.1:8000/queue"
@@ -129,6 +130,14 @@ curl "http://127.0.0.1:8000/queue?extra=true&n=5&source=word_trees"
 curl -X POST http://127.0.0.1:8000/answers -H "Content-Type: application/json" \
      -d '{"vocab_id": 801, "drill_type": "cloze", "prompt": "…", "answer": "stehe auf"}'
 ```
+
+**Typed answers** (all UIs, `german_pipeline/grade.py`): a small typo in a word of 5+ letters is accepted and flagged (two in words of 10+ letters); short words and word endings must be exact. Writing `ae`/`oe`/`ue`/`ss` for `ä`/`ö`/`ü`/`ß` is accepted and flagged; a missing or wrong umlaut/ß (`Tur`, `schon` for `schön`) counts as a mistake.
+
+### Phone app (PWA)
+
+The API also serves a phone-first web app at http://127.0.0.1:8000/ (`phone_app/`: plain HTML/CSS/JS, no build step, same style as `word_trees/`). It runs today's plan as a session: multiple-choice and typed questions, instant feedback with the right answer, typo/umlaut notes and an example sentence, then "done for today" with an optional "keep going" round. Light and dark mode follow the phone, with a toggle in the top bar. All scheduling and grading happen in the engine through `/queue` and `/answers`.
+
+It can be installed to the home screen (manifest + a service worker that caches the app shell). Browsers only allow that on `https://` or `localhost`, so reaching it from the phone needs HTTPS (e.g. `tailscale serve`, issue #34); over plain `http://` on a LAN address the app works in the browser but can't be installed. App icons are drawn by `python scripts/make_phone_icons.py`.
 
 ---
 
@@ -149,11 +158,12 @@ pages/
 german_pipeline/
   storage.py                # SQLite schema, CRUD, stats queries
   drills.py                 # MCQ and typed-answer drill logic
-  grade.py                  # Answer grading helpers
+  grade.py                  # Answer grading (typos, umlaut/ß flags, fuzzy long answers)
   ingest_export.py          # File parsing + DB import pipeline
   agent.py                  # Agent tool definitions + run_chat()
   chat_import.py            # Chat pre-clean, LLM triage, DB duplicate check, row building
-  api.py                    # FastAPI: today's queue + submit answer (see "Practice API")
+  api.py                    # FastAPI: today's queue + submit answer + serves phone_app/
+phone_app/                  # Phone PWA: daily session screen, manifest, service worker
 src/
   anki_vocab_export.py      # Standalone script version of the pipeline
   vocab_export_core.py      # GPT enrichment core (used by pages)
@@ -167,6 +177,7 @@ output/
   add/                      # Manually curated TSV files by card type
 scripts/
   regen_golden.sh           # Regenerate or verify golden output files
+  make_phone_icons.py       # Draw phone_app/icons/*.png
 tests/                      # Smoke tests and integration tests
 ui_utils.py                 # Shared Streamlit helpers (sidebar, DB, charts)
 ```
