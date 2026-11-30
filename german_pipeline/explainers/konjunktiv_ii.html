@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Konjunktiv II · Deutsch</title>
+<meta name="description" content="Konjunktiv II explained: wäre, hätte, könnte and würde + infinitive, then short exercises.">
+<meta name="theme-color" content="#f7f3ec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15130f" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" sizes="192x192" href="../icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,600;6..72,700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script>
+  // Same saved theme as the phone app (issue #33).
+  try {
+    var t = localStorage.getItem('phone.theme');
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  } catch (e) {}
+</script>
+<style>
+/* Konjunktiv II explainer (issue #42). Self-contained: served by the API at
+   /app/explainers/konjunktiv-ii and embedded by the Streamlit Explainers page
+   (which sets data-embed on <html> to hide the phone-only parts). Tokens follow
+   phone_app/styles.css. */
+:root {
+  --bg: #f7f3ec; --bg-2: #efe9df; --card: #fffdf9;
+  --ink: #1f1c17; --ink-2: #5b5449; --ink-3: #8b8377;
+  --line: #e2d9cb; --line-2: #d3c8b6;
+  --accent: #c0392b;
+  --real: #2f7d32; --real-bg: #e3f1e3;
+  --kii: #2459a6; --kii-bg: #e4edf9;
+  --uml: #9a6200; --uml-bg: #fbf0d9;
+  --bad: #b3261e; --bad-bg: #f8e1de;
+  --shadow: 0 1px 2px rgb(60 40 10 / 6%), 0 4px 14px rgb(60 40 10 / 6%);
+  --radius: 14px;
+  --serif: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --sans: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, 'Cascadia Code', Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15130f; --bg-2: #1d1a15; --card: #211e18;
+    --ink: #eee7da; --ink-2: #b9b0a1; --ink-3: #887f71;
+    --line: #353027; --line-2: #4a4438; --accent: #ef6f5f;
+    --real: #7bd17f; --real-bg: #1c3320;
+    --kii: #8fb8ff; --kii-bg: #17263d;
+    --uml: #f0c060; --uml-bg: #3a2e14;
+    --bad: #ff8a80; --bad-bg: #3d1d1a;
+    --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 14px rgb(0 0 0 / 25%);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15130f; --bg-2: #1d1a15; --card: #211e18;
+  --ink: #eee7da; --ink-2: #b9b0a1; --ink-3: #887f71;
+  --line: #353027; --line-2: #4a4438; --accent: #ef6f5f;
+  --real: #7bd17f; --real-bg: #1c3320;
+  --kii: #8fb8ff; --kii-bg: #17263d;
+  --uml: #f0c060; --uml-bg: #3a2e14;
+  --bad: #ff8a80; --bad-bg: #3d1d1a;
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 14px rgb(0 0 0 / 25%);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  font: 16px/1.5 var(--sans); color: var(--ink); background: var(--bg);
+  padding: 0 16px calc(96px + env(safe-area-inset-bottom));
+  max-width: 640px; margin: 0 auto;
+}
+[data-embed] body { padding-bottom: 16px; background: transparent; max-width: none; }
+[data-embed] .phone-only { display: none !important; }
+button { font: inherit; color: inherit; }
+.topbar { display: flex; align-items: center; gap: 8px; padding: 14px 0 6px; }
+.back { color: var(--ink-2); text-decoration: none; font-weight: 500; padding: 6px 8px 6px 0; }
+.back:hover { color: var(--ink); }
+h1 { font: 700 2rem/1.1 var(--serif); margin: 8px 0 6px; letter-spacing: -0.01em; }
+.lead { color: var(--ink-2); margin-bottom: 16px; }
+h2 { font: 600 1.25rem/1.25 var(--serif); margin: 4px 0 10px; }
+h3 { font-size: 0.95rem; font-weight: 600; margin-bottom: 6px; }
+.tabs { display: flex; gap: 6px; overflow-x: auto; margin: 0 -16px 16px; padding: 2px 16px 6px;
+  scrollbar-width: none; position: sticky; top: 0; background: var(--bg); z-index: 2; }
+[data-embed] .tabs { position: static; background: transparent; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { flex: none; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line-2);
+  background: var(--card); color: var(--ink-2); font-size: 0.9rem; font-weight: 500; cursor: pointer; }
+.tab[aria-selected="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.panel[hidden] { display: none; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 16px; margin-bottom: 14px; }
+.muted { color: var(--ink-3); font-size: 0.85rem; }
+.seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 999px; padding: 2px; margin-bottom: 14px; }
+.seg button { border: 0; background: transparent; padding: 6px 14px; border-radius: 999px; font-size: 0.85rem;
+  color: var(--ink-2); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--kii-bg); color: var(--kii); font-weight: 600; }
+/* Reality toggle */
+.pair { display: grid; gap: 8px; margin-bottom: 12px; }
+@media (min-width: 560px) { .pair { grid-template-columns: 1fr 1fr; } }
+.half { border-radius: 10px; padding: 10px 14px; }
+.half.real { background: var(--real-bg); } .half.kii { background: var(--kii-bg); }
+.ml { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+.real .ml, .vr { color: var(--real); } .kii .ml, .vu { color: var(--kii); }
+.vr, .vu { font-weight: 700; }
+.de { font: 1.15rem/1.4 var(--serif); }
+.en { color: var(--ink-2); font-size: 0.85rem; font-style: italic; }
+.switch { display: flex; align-items: center; gap: 10px; margin: 4px 0 14px; }
+.switch button { width: 52px; height: 30px; border-radius: 999px; border: 0; background: var(--real); position: relative; cursor: pointer; }
+.switch button::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px;
+  border-radius: 50%; background: #fff; transition: transform .2s; }
+.switch button[aria-checked="true"] { background: var(--kii); }
+.switch button[aria-checked="true"]::after { transform: translateX(22px); }
+.switch .lbl { font-weight: 600; }
+.morph { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
+/* Forms */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--card);
+  font: 500 0.9rem var(--sans); cursor: pointer; color: var(--ink-2); }
+.chip[aria-pressed="true"] { background: var(--kii-bg); color: var(--kii); border-color: var(--kii); }
+.steps { display: grid; gap: 8px; margin-bottom: 4px; }
+.step { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.num { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 0.75rem;
+  font-weight: 600; flex: none; }
+.n1 { background: var(--real-bg); color: var(--real); } .n2 { background: var(--uml-bg); color: var(--uml); }
+.n3 { background: var(--kii-bg); color: var(--kii); }
+.stem { font: 600 1.05rem var(--mono); }
+.sb { color: var(--real); } .su { color: var(--uml); } .se { color: var(--kii); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 0.72rem; font-weight: 600; color: var(--ink-3); text-transform: uppercase;
+  letter-spacing: 0.05em; padding: 6px 6px; border-bottom: 1px solid var(--line); }
+td { padding: 9px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td.pro { color: var(--ink-2); font-size: 0.9rem; width: 26%; }
+.f { font: 600 1rem var(--mono); }
+.f .base { color: var(--real); } .f .uml { color: var(--uml); } .f .end { color: var(--kii); }
+.f.pl { color: var(--ink-2); font-weight: 500; }
+.ex { display: block; font: italic 0.85rem var(--sans); color: var(--ink-3); margin-top: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.8rem; color: var(--ink-2); margin: 12px 0 4px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 4px; vertical-align: -1px; }
+.note { font-size: 0.88rem; color: var(--ink-2); border-left: 3px solid var(--line-2); padding-left: 10px; margin-top: 12px; }
+.qi { width: 100%; max-width: 150px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line-2);
+  background: var(--bg); color: var(--ink); font: 600 16px var(--mono); }
+.qi:focus { outline: 2px solid var(--kii); outline-offset: 1px; }
+.qi.ok { border-color: var(--real); background: var(--real-bg); color: var(--real); }
+.qi.no { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
+.keys { display: flex; gap: 6px; margin: 4px 0 10px; }
+.key { width: 40px; height: 36px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--card);
+  font-size: 1rem; cursor: pointer; }
+.score { display: flex; align-items: center; gap: 10px; margin: 4px 0 6px; font-size: 0.9rem; color: var(--ink-2); }
+.score b { color: var(--ink); }
+.linkbtn { border: 0; background: none; color: var(--kii); font-weight: 500; cursor: pointer; padding: 2px 0; font-size: 0.85rem; }
+/* Uses */
+.uses { display: grid; gap: 10px; }
+@media (min-width: 560px) { .uses { grid-template-columns: 1fr 1fr; } }
+.use { background: var(--bg-2); border-radius: 10px; padding: 12px 14px; }
+.use .de { font-size: 1.05rem; } .use .v { color: var(--kii); font-weight: 700; }
+.two { display: grid; gap: 10px; margin-top: 12px; }
+@media (min-width: 560px) { .two { grid-template-columns: 1fr 1fr; } }
+.two .use p { margin-bottom: 3px; }
+/* Practise call to action */
+.cta { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, var(--bg) 70%, transparent); z-index: 5; }
+.cta a { display: block; max-width: 608px; margin: 0 auto; text-align: center; text-decoration: none;
+  background: var(--accent); color: #fff; font-weight: 600; padding: 14px 18px; border-radius: 12px;
+  box-shadow: var(--shadow); }
+.cta small { display: block; font-weight: 400; opacity: 0.9; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+<header class="topbar phone-only">
+  <a class="back" href="../">← Today</a>
+</header>
+<h1 class="phone-only">Konjunktiv II</h1>
+<p class="lead">The “would” form: for wishes, polite requests, advice and things that aren’t real.
+  A few verbs have their own form (<b>wäre</b>, <b>hätte</b>, <b>könnte</b>); most others use
+  <b>würde + infinitive</b>.</p>
+
+<div class="tabs" role="tablist" aria-label="Sections">
+  <button class="tab" role="tab" id="tab-toggle" aria-controls="p-toggle" aria-selected="true">Real vs. unreal</button>
+  <button class="tab" role="tab" id="tab-forms" aria-controls="p-forms" aria-selected="false">Forms</button>
+  <button class="tab" role="tab" id="tab-uses" aria-controls="p-uses" aria-selected="false">When to use it</button>
+  <button class="tab" role="tab" id="tab-wuerde" aria-controls="p-wuerde" aria-selected="false">würde or own form?</button>
+</div>
+
+<section class="panel" id="p-toggle" role="tabpanel" aria-labelledby="tab-toggle">
+  <div class="seg" role="group" aria-label="View">
+    <button type="button" data-view="side" aria-pressed="true">Side by side</button>
+    <button type="button" data-view="flip" aria-pressed="false">Flip</button>
+  </div>
+  <div id="side"></div>
+  <div id="flip" hidden>
+    <div class="switch">
+      <span class="lbl" id="flip-a" style="color:var(--real)">Indikativ</span>
+      <button type="button" role="switch" aria-checked="false" aria-label="Show Konjunktiv II" id="flip-btn"></button>
+      <span class="lbl" id="flip-b" style="color:var(--ink-3)">Konjunktiv II</span>
+    </div>
+    <div id="flip-list"></div>
+  </div>
+</section>
+
+<section class="panel" id="p-forms" role="tabpanel" aria-labelledby="tab-forms" hidden>
+  <div class="chips" id="verbs" role="group" aria-label="Verb"></div>
+  <div class="seg" role="group" aria-label="Mode">
+    <button type="button" data-mode="explore" aria-pressed="true">Explore</button>
+    <button type="button" data-mode="quiz" aria-pressed="false">Quick check</button>
+  </div>
+  <div class="card" id="anatomy"></div>
+  <div class="card" id="table"></div>
+</section>
+
+<section class="panel" id="p-uses" role="tabpanel" aria-labelledby="tab-uses" hidden>
+  <div class="uses">
+    <div class="use"><h3>Wishes</h3><p class="de">Wenn ich nur mehr Zeit <span class="v">hätte</span>!</p><p class="en">If only I had more time!</p></div>
+    <div class="use"><h3>Unreal conditions</h3><p class="de">Wenn ich reich <span class="v">wäre</span>, <span class="v">würde</span> ich reisen.</p><p class="en">If I were rich, I would travel.</p></div>
+    <div class="use"><h3>Polite requests</h3><p class="de"><span class="v">Könnten</span> Sie mir helfen?</p><p class="en">Could you help me?</p></div>
+    <div class="use"><h3>Advice</h3><p class="de">An deiner Stelle <span class="v">würde</span> ich warten.</p><p class="en">In your place, I would wait.</p></div>
+    <div class="use"><h3>als ob / als wenn</h3><p class="de">Er tut, als ob er alles <span class="v">wüsste</span>.</p><p class="en">He acts as if he knew everything.</p></div>
+    <div class="use"><h3>The past</h3><p class="de">Wenn ich das <span class="v">gewusst hätte</span>, …</p><p class="en">If I had known that, … (hätte/wäre + Partizip II)</p></div>
+  </div>
+</section>
+
+<section class="panel" id="p-wuerde" role="tabpanel" aria-labelledby="tab-wuerde" hidden>
+  <div class="card">
+    <h2>würde + infinitive, or the verb’s own form?</h2>
+    <p>Many Konjunktiv II forms sound old-fashioned or look exactly like the Präteritum. In everyday
+      German <b style="color:var(--kii)">würde + infinitive</b> replaces most of them; a few core verbs keep their own form.</p>
+    <div class="two">
+      <div class="use"><h3 style="color:var(--kii)">Own form</h3>
+        <p>sein → <span class="v">wäre</span></p><p>haben → <span class="v">hätte</span></p>
+        <p>werden → <span class="v">würde</span></p>
+        <p>modals → <span class="v">könnte, müsste, dürfte, sollte, wollte</span></p>
+        <p>wissen → <span class="v">wüsste</span></p></div>
+      <div class="use"><h3 style="color:var(--uml)">würde + infinitive</h3>
+        <p>spielen → würde … spielen</p><p>kaufen → würde … kaufen</p><p>gehen → würde … gehen</p>
+        <p class="en">spielte and kaufte look just like the Präteritum; ginge sounds old-fashioned.</p></div>
+    </div>
+    <p class="note">Word order: <b>würde</b> takes the verb position, the infinitive goes to the end:
+      <i>Ich würde gern mehr Deutsch sprechen.</i> In a wenn-clause both go to the end:
+      <i>…, wenn ich mehr Zeit haben würde</i> — but with haben you’d just say <i>hätte</i>.</p>
+  </div>
+</section>
+
+<nav class="cta phone-only">
+  <a href="../#practice=konjunktiv-ii" id="practise">Practise · short exercises
+    <small id="practise-sub">Type the forms, pick the natural one · saved to your reviews</small></a>
+</nav>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // ── Tabs ──
+  const tabs = [...document.querySelectorAll('.tab')];
+  function select(tab) {
+    tabs.forEach((t) => {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      $(t.getAttribute('aria-controls')).hidden = !on;
+    });
+  }
+  tabs.forEach((t) => t.addEventListener('click', () => select(t)));
+
+  // ── Real vs. unreal ──
+  const S = [
+    { real: ['Ich ', ['bin'], ' müde.'], ren: 'I am tired.', kii: ['Ich ', ['wäre'], ' gern im Urlaub.'], ken: 'I would like to be on holiday.' },
+    { real: ['Er ', ['hat'], ' ein Auto.'], ren: 'He has a car.', kii: ['Er ', ['hätte'], ' gern ein Auto.'], ken: 'He would like to have a car.' },
+    { real: ['Wir ', ['können'], ' kommen.'], ren: 'We can come.', kii: ['Wir ', ['könnten'], ' kommen.'], ken: 'We could come.' },
+    { real: ['Sie ', ['spielt'], ' Klavier.'], ren: 'She plays the piano.', kii: ['Sie ', ['würde'], ' Klavier ', ['spielen'], '.'], ken: 'She would play the piano.' },
+    { real: ['Ich ', ['weiß'], ' die Antwort.'], ren: 'I know the answer.', kii: ['Wenn ich nur die Antwort ', ['wüsste'], '!'], ken: 'If only I knew the answer!' },
+  ];
+  const rp = (parts, cls) => parts.map((p) => (typeof p === 'string' ? esc(p) : `<span class="${cls}">${esc(p[0])}</span>`)).join('');
+  $('side').innerHTML = S.map((s) => `<div class="pair">
+      <div class="half real"><div class="ml">Indikativ</div><p class="de">${rp(s.real, 'vr')}</p><p class="en">${esc(s.ren)}</p></div>
+      <div class="half kii"><div class="ml">Konjunktiv II</div><p class="de">${rp(s.kii, 'vu')}</p><p class="en">${esc(s.ken)}</p></div>
+    </div>`).join('');
+  let flipped = false;
+  function renderFlip() {
+    $('flip-list').innerHTML = S.map((s) => `<div class="morph"><p class="de">${flipped ? rp(s.kii, 'vu') : rp(s.real, 'vr')}</p>
+      <p class="en">${esc(flipped ? s.ken : s.ren)}</p></div>`).join('');
+    $('flip-btn').setAttribute('aria-checked', String(flipped));
+    $('flip-a').style.color = flipped ? 'var(--ink-3)' : 'var(--real)';
+    $('flip-b').style.color = flipped ? 'var(--kii)' : 'var(--ink-3)';
+  }
+  $('flip-btn').addEventListener('click', () => { flipped = !flipped; renderFlip(); });
+  document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    $('side').hidden = b.dataset.view !== 'side';
+    $('flip').hidden = b.dataset.view !== 'flip';
+    renderFlip();
+  }));
+
+  // ── Forms ──
+  const PRO = ['ich', 'du', 'er/sie/es', 'wir', 'ihr', 'sie/Sie'];
+  const END = ['e', 'est', 'e', 'en', 'et', 'en'];
+  // pstem: Präteritum stem, kstem: with the umlaut (+ END gives the forms); pret: Präteritum; ex: examples.
+  const VD = {
+    sein: { pstem: 'war', kstem: 'wär', change: 'a → ä', pret: ['war', 'warst', 'war', 'waren', 'wart', 'waren'],
+      ex: ['Wenn ich du wäre …', 'Wenn du hier wärest …', 'Es wäre schön.', 'Wir wären gern dabei.', 'Wäret ihr so nett?', 'Wären Sie so freundlich?'],
+      note: 'sein is the most important Konjunktiv II verb. In speech du wärst / ihr wärt are common too. Don’t replace it with würde sein.' },
+    haben: { pstem: 'hatt', kstem: 'hätt', change: 'a → ä', pret: ['hatte', 'hattest', 'hatte', 'hatten', 'hattet', 'hatten'],
+      ex: ['Wenn ich Zeit hätte …', 'Hättest du Lust?', 'Er hätte gern mehr Geld.', 'Wir hätten eine Frage.', 'Hättet ihr Zeit?', 'Hätten Sie einen Moment?'],
+      note: 'hätte also builds the past: hätte + Partizip II (Ich hätte das gemacht).' },
+    'können': { pstem: 'konnt', kstem: 'könnt', change: 'o → ö', pret: ['konnte', 'konntest', 'konnte', 'konnten', 'konntet', 'konnten'],
+      ex: ['Ich könnte helfen.', 'Könntest du kommen?', 'Sie könnte gewinnen.', 'Wir könnten gehen.', 'Könntet ihr warten?', 'Könnten Sie mir sagen …?'],
+      note: 'könnte is the go-to for polite requests. Modals with an umlaut in the infinitive get it back in Konjunktiv II.' },
+    werden: { pstem: 'wurd', kstem: 'würd', change: 'u → ü', pret: ['wurde', 'wurdest', 'wurde', 'wurden', 'wurdet', 'wurden'],
+      ex: ['Ich würde gehen.', 'Würdest du mitkommen?', 'Er würde lachen.', 'Wir würden bleiben.', 'Würdet ihr warten?', 'Würden Sie mir helfen?'],
+      note: 'würde is also the helper in würde + infinitive, the most common Konjunktiv II in everyday German.' },
+    'müssen': { pstem: 'musst', kstem: 'müsst', change: 'u → ü', pret: ['musste', 'musstest', 'musste', 'mussten', 'musstet', 'mussten'],
+      ex: ['Ich müsste gehen.', 'Du müsstest lernen.', 'Man müsste das ändern.', 'Wir müssten reden.', 'Ihr müsstet aufpassen.', 'Sie müssten unterschreiben.'],
+      note: 'müsste is softer than muss: “would have to” rather than “must”. Good for tactful suggestions.' },
+    wissen: { pstem: 'wusst', kstem: 'wüsst', change: 'u → ü', pret: ['wusste', 'wusstest', 'wusste', 'wussten', 'wusstet', 'wussten'],
+      ex: ['Wenn ich das wüsste!', 'Wenn du es wüsstest …', 'Wenn er es nur wüsste!', 'Wenn wir das wüssten …', 'Wenn ihr es wüsstet …', 'Wenn sie es wüssten …'],
+      note: 'wissen works like a modal verb here: wüsste, not würde wissen.' },
+  };
+  let verb = 'sein', mode = 'explore';
+  let quiz = {};                       // verb → {i: true|false|'shown'}
+  const kiiForm = (v, i) => VD[v].kstem + END[i];
+  function kiiHtml(v, i) {
+    const d = VD[v], form = kiiForm(v, i), stem = d.kstem;
+    return `<span class="uml">${esc(stem)}</span><span class="end">${esc(form.slice(stem.length))}</span>`;
+  }
+  function renderVerbs() {
+    $('verbs').innerHTML = Object.keys(VD).map((k) =>
+      `<button type="button" class="chip" data-verb="${esc(k)}" aria-pressed="${k === verb}">${esc(k)}</button>`).join('');
+  }
+  function renderAnatomy() {
+    const d = VD[verb];
+    $('anatomy').innerHTML = `<h3>How ${esc(verb)} forms Konjunktiv II</h3><div class="steps">
+      <div class="step"><span class="num n1">1</span><span class="stem sb">${esc(d.pstem)}</span><span class="muted">Präteritum stem</span></div>
+      <div class="step"><span class="num n2">2</span><span class="stem su">${esc(d.kstem)}</span><span class="muted">add the umlaut (${esc(d.change)})</span></div>
+      <div class="step"><span class="num n3">3</span><span class="stem"><span class="su">${esc(d.kstem)}</span><span class="se">e</span></span><span class="muted">add the endings -e, -est, -e, -en, -et, -en</span></div>
+    </div>`;
+  }
+  function renderTable() {
+    const d = VD[verb];
+    if (mode === 'explore') {
+      $('table').innerHTML = `<table><thead><tr><th>Person</th><th>Präteritum</th><th>Konjunktiv II</th></tr></thead><tbody>
+        ${PRO.map((p, i) => `<tr><td class="pro">${esc(p)}</td><td><span class="f pl">${esc(d.pret[i])}</span></td>
+          <td><span class="f">${kiiHtml(verb, i)}</span><span class="ex" lang="de">${esc(d.ex[i])}</span></td></tr>`).join('')}
+        </tbody></table>
+        <div class="legend"><span><span class="dot" style="background:var(--real)"></span>Präteritum</span>
+          <span><span class="dot" style="background:var(--uml)"></span>umlaut</span>
+          <span><span class="dot" style="background:var(--kii)"></span>ending</span></div>
+        <p class="note">${esc(d.note)}</p>`;
+      return;
+    }
+    const q = quiz[verb] || (quiz[verb] = {});
+    const right = Object.values(q).filter((x) => x === true).length;
+    $('table').innerHTML = `<p class="score">Quick check, not saved · <b>${right} / ${PRO.length}</b>
+        <button type="button" class="linkbtn" id="reset">Start again</button></p>
+      <div class="keys" aria-label="Umlauts">${['ä', 'ö', 'ü', 'ß'].map((c) =>
+        `<button type="button" class="key" data-ch="${c}" tabindex="-1">${c}</button>`).join('')}</div>
+      <table><thead><tr><th>Person</th><th>Präteritum</th><th>Konjunktiv II</th></tr></thead><tbody>
+      ${PRO.map((p, i) => {
+        const st = q[i];
+        let cell;
+        if (st === undefined) cell = `<input class="qi" data-i="${i}" lang="de" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="${esc(p)}" placeholder="?">`;
+        else cell = `<input class="qi ${st === true ? 'ok' : 'no'}" value="${esc(st === true ? kiiForm(verb, i) : (st === 'shown' ? kiiForm(verb, i) : q['v' + i] || ''))}" disabled>`
+          + (st === false ? ` <button type="button" class="linkbtn" data-show="${i}">Show</button>` : '');
+        return `<tr><td class="pro">${esc(p)}</td><td><span class="f pl">${esc(d.pret[i])}</span></td><td>${cell}</td></tr>`;
+      }).join('')}
+      </tbody></table><p class="note">Type the form and press Enter. Umlauts as ä or ae both count.</p>`;
+  }
+  const fold = (s) => s.trim().toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+  let lastInput = null;
+  document.addEventListener('focusin', (e) => { if (e.target.classList && e.target.classList.contains('qi')) lastInput = e.target; });
+  $('p-forms').addEventListener('keydown', (e) => {
+    const inp = e.target;
+    if (e.key !== 'Enter' || !inp.matches('input.qi[data-i]') || !inp.value.trim()) return;
+    const i = Number(inp.dataset.i), q = quiz[verb];
+    const ok = fold(inp.value) === fold(kiiForm(verb, i)) || (verb === 'sein' && ['waerst', 'waert'].includes(fold(inp.value)) && [1, 4].includes(i));
+    q[i] = ok; q['v' + i] = inp.value.trim();
+    renderTable();
+    const next = document.querySelector('input.qi[data-i]');
+    if (next) next.focus();
+  });
+  $('p-forms').addEventListener('mousedown', (e) => { if (e.target.closest('.key')) e.preventDefault(); });
+  $('p-forms').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.verb) { verb = b.dataset.verb; renderVerbs(); renderAnatomy(); renderTable(); }
+    else if (b.dataset.mode) {
+      mode = b.dataset.mode;
+      document.querySelectorAll('[data-mode]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      renderTable();
+    } else if (b.dataset.show) { quiz[verb][Number(b.dataset.show)] = 'shown'; renderTable(); }
+    else if (b.id === 'reset') { quiz[verb] = {}; renderTable(); }
+    else if (b.dataset.ch && lastInput && !lastInput.disabled) {
+      const a = lastInput.selectionStart ?? lastInput.value.length, z = lastInput.selectionEnd ?? a;
+      lastInput.value = lastInput.value.slice(0, a) + b.dataset.ch + lastInput.value.slice(z);
+      lastInput.setSelectionRange(a + 1, a + 1);
+      lastInput.focus();
+    }
+  });
+  renderVerbs(); renderAnatomy(); renderTable();
+
+  // ── Practise button: progress from the API (phone only) ──
+  if (!document.documentElement.hasAttribute('data-embed')) {
+    fetch('/explainers').then((r) => (r.ok ? r.json() : [])).then((list) => {
+      const me = list.find((x) => x.slug === 'konjunktiv-ii');
+      if (!me) return;
+      const sub = me.due ? `${me.due} due for review · ${me.practised} of ${me.exercises} practised`
+        : me.practised ? `${me.practised} of ${me.exercises} practised · saved to your reviews`
+          : `${me.exercises} exercises · saved to your reviews`;
+      $('practise-sub').textContent = sub;
+    }).catch(() => { /* offline: keep the default line */ });
+  }
+})();
+</script>
+</body>
+</html>

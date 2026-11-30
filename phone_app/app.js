@@ -3,6 +3,10 @@
  * A thin client over the practice API (german_pipeline/api.py):
  *   GET  /queue    today's plan and drills (scheduling lives in the engine)
  *   POST /answers  grades the answer, saves the attempt and the schedule
+ *   GET  /explainers, /explainers/{slug}/exercises, POST /explainers/{slug}/answers
+ *                  grammar explainers and their exercises (issue #42); the
+ *                  explainer pages are /app/explainers/{slug}, whose Practise
+ *                  button opens this app at #practice={slug}
  * Nothing is graded or scheduled here.
  */
 (() => {
@@ -12,14 +16,15 @@
   const EXTRA_N = 10;
   const DRILL_LABEL = {
     en_to_de: 'Translate', article: 'Article', cloze: 'Fill the gap', sep_verb: 'Verb',
-    mcq_en_to_de: 'Choose', mcq_article: 'Article',
+    grammar_form: 'Grammar', grammar_choice: 'Grammar', mcq_en_to_de: 'Choose', mcq_article: 'Article',
   };
-  // Separable-verb drill (issue #38); same text as sep_verbs.INSTRUCTION.
-  const SEP_VERB_HELP = 'Type the verb. If it splits, its prefix goes in the last gap; '
-    + 'if not, leave that gap empty.';
+  // How to answer: the API sends it as `help` (sep_verbs.INSTRUCTION, explainer instructions).
+  const PLACEHOLDER = { sep_verb: 'Type the verb…', grammar_form: 'Type the missing words…' };
+  const EN_PROMPT = new Set(['en_to_de', 'mcq_en_to_de', 'grammar_choice']);
   const UMLAUT_KEYS = ['ä', 'ö', 'ü', 'ß'];
 
-  const S = { items: [], i: 0, results: [], extra: false, busy: false, shownAt: 0, goal: null };
+  const S = { items: [], i: 0, results: [], extra: false, busy: false, shownAt: 0, goal: null,
+    explainer: null };
 
   // ───────────── Helpers ─────────────
   function h(tag, props, ...kids) {
@@ -208,7 +213,34 @@
       h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '🌳'),
       h('span', {}, h('b', {}, 'Word trees'), h('small', {}, 'Verb prefixes as trees · review and quiz')),
       h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
-    show(h('div', { class: 'card' }, parts), trees);
+    const links = [trees];
+    // Grammar explainers (issue #42): read, then practise.
+    try {
+      const list = await api('/explainers');
+      list.forEach((e) => links.push(h('a', { class: 'module-link', href: `explainers/${e.slug}` },
+        h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '💡'),
+        h('span', {}, h('b', {}, e.title), h('small', {}, explainerLine(e))),
+        h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'))));
+    } catch (e) { /* the explainers are optional on this screen */ }
+    show(h('div', { class: 'card' }, parts), ...links);
+  }
+
+  function explainerLine(e) {
+    if (e.due) return `Explainer + exercises · ${e.due} due for review`;
+    if (e.practised) return `Explainer + exercises · ${e.practised} of ${e.exercises} practised`;
+    return `Explainer + ${e.exercises} exercises`;
+  }
+
+  async function practiseExplainer(slug) {
+    show(h('p', { class: 'loading' }, 'Picking exercises…'));
+    let set;
+    try {
+      set = await api(`/explainers/${encodeURIComponent(slug)}/exercises`);
+    } catch (e) {
+      return showError(e.message, () => practiseExplainer(slug));
+    }
+    if (!set.count) return home();
+    start(set.items, false, set.goal, { slug: set.slug, title: set.title });
   }
 
   async function keepGoing() {
@@ -223,9 +255,9 @@
     start(q.items, true, q.goal);
   }
 
-  function start(items, extra, goal) {
+  function start(items, extra, goal, explainer) {
     Object.assign(S, { items, i: 0, results: [], extra, busy: false, goal: goal || null,
-      sessionId: newSessionId() });
+      sessionId: newSessionId(), explainer: explainer || null });
     question();
   }
 
@@ -249,14 +281,14 @@
     const it = S.items[S.i];
     const { nodes, hint } = promptParts(it.prompt);
     const isMcq = Array.isArray(it.choices) && it.choices.length;
-    const tags = [h('span', { class: 'tag' }, DRILL_LABEL[it.drill_type] || 'Drill')];
-    if (it.box === null) tags.push(h('span', { class: 'tag new' }, 'New word'));
+    const tags = [h('span', { class: 'tag' }, it.topic || DRILL_LABEL[it.drill_type] || 'Drill')];
+    if (it.box === null) tags.push(h('span', { class: 'tag new' }, it.topic ? 'New' : 'New word'));
 
     const card = h('div', { class: 'card' },
       h('div', { class: 'tags' }, tags),
-      h('p', { class: 'prompt', lang: it.drill_type === 'en_to_de' || it.drill_type === 'mcq_en_to_de' ? 'en' : 'de' }, nodes),
+      h('p', { class: 'prompt', lang: EN_PROMPT.has(it.drill_type) ? 'en' : 'de' }, nodes),
       hint ? h('p', { class: 'hint' }, hint) : null,
-      it.drill_type === 'sep_verb' ? h('p', { class: 'hint' }, SEP_VERB_HELP) : null,
+      it.help ? h('p', { class: 'hint' }, it.help) : null,
     );
 
     let focusEl;
@@ -270,7 +302,7 @@
         class: 'answer', type: 'text', name: 'answer', lang: 'de', autocomplete: 'off',
         autocapitalize: 'off', autocorrect: 'off', spellcheck: false, enterkeyhint: 'done',
         'aria-label': 'Your answer',
-        placeholder: it.drill_type === 'sep_verb' ? 'Type the verb…' : 'Type the German…',
+        placeholder: PLACEHOLDER[it.drill_type] || 'Type the German…',
       });
       const keys = UMLAUT_KEYS.map((ch) => h('button', {
         class: 'key', type: 'button', tabindex: '-1', 'aria-label': `Insert ${ch}`,
@@ -314,10 +346,15 @@
     slot.replaceChildren();
     let res;
     try {
-      res = await api('/answers', {
-        vocab_id: it.vocab_id, drill_type: it.drill_type, prompt: it.prompt,
-        answer, latency_ms: latency, session_id: S.sessionId,
-      });
+      res = it.exercise_id && S.explainer
+        ? await api(`/explainers/${encodeURIComponent(S.explainer.slug)}/answers`, {
+          exercise_id: it.exercise_id, prompt: it.prompt,
+          answer, latency_ms: latency, session_id: S.sessionId,
+        })
+        : await api('/answers', {
+          vocab_id: it.vocab_id, drill_type: it.drill_type, prompt: it.prompt,
+          answer, latency_ms: latency, session_id: S.sessionId,
+        });
     } catch (e) {
       controls.forEach((c) => { c.disabled = false; });
       S.busy = false;
@@ -390,9 +427,10 @@
     try { q = await api('/queue'); } catch (e) { /* summary still useful offline */ }
     try { sess = await api(`/sessions/${encodeURIComponent(S.sessionId)}`); } catch (e) { /* optional */ }
     const parts = [
-      h('p', { class: 'muted' }, S.extra ? 'Bonus round done' : 'Session done'),
+      h('p', { class: 'muted' }, S.explainer ? `${S.explainer.title} · exercises done`
+        : S.extra ? 'Bonus round done' : 'Session done'),
       h('p', { class: 'big' }, `${ok} / ${n}`),
-      h('p', { class: 'muted' }, `correct${n - ok ? ` · ${plural(n - ok, 'word')} to see again soon` : ''}`),
+      h('p', { class: 'muted' }, `correct${n - ok ? ` · ${plural(n - ok, S.explainer ? 'exercise' : 'word')} to see again soon` : ''}`),
     ];
     // Accuracy vs. the previous session (issue #17); neutral colours only.
     if (sess && sess.comparable) {     // fewer than 3 answers: not compared
@@ -407,6 +445,11 @@
     if (q && q.goal) parts.push(goalLine(q.goal, q.streak));
     if (q && q.xp) parts.push(levelRow(q.xp));
     const actions = [];
+    if (S.explainer) {
+      const ex = S.explainer;
+      parts.push(h('p', { class: 'note' }, 'These exercises are now in your reviews and come back with today’s plan when they are due.'));
+      actions.push(h('a', { class: 'btn block', href: `explainers/${ex.slug}` }, `Back to ${ex.title}`));
+    }
     if (q && q.plan.done_for_today) {
       parts.push(h('p', { class: 'note done' }, h('b', {}, 'Done for today. '),
         `${plural(q.plan.done_today, 'item')} practised. Anything more is a bonus.`));
@@ -465,5 +508,13 @@
     if (!S.busy) home();
   });
 
-  home();
+  // The explainer pages' Practise button opens #practice=<slug> (issue #42).
+  function route() {
+    const m = /^#practice=([\w-]+)$/.exec(location.hash);
+    if (!m) return home();
+    history.replaceState(null, '', location.pathname + location.search);   // reload → today
+    return practiseExplainer(m[1]);
+  }
+  window.addEventListener('hashchange', route);
+  route();
 })();

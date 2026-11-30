@@ -65,6 +65,7 @@ from german_pipeline import xp as xp_mod
 from german_pipeline import goals as goals_mod
 from german_pipeline import srs as srs_mod
 from german_pipeline import sessions as sessions_mod
+from german_pipeline import explainers as explainers_mod
 from german_pipeline import sep_verbs as sep_verbs_mod
 
 app = typer.Typer(
@@ -139,8 +140,8 @@ _MODE_ALLOWED_TYPES: dict[PracticeMode, set[str] | None] = {
     PracticeMode.mixed:    None,
     PracticeMode.translate: {"en_to_de"},
     PracticeMode.articles:  {"article", "mcq_article"},
-    PracticeMode.cloze:     {"cloze", "sep_verb"},
-    PracticeMode.mcq:       {"mcq_en_to_de", "mcq_article"},
+    PracticeMode.cloze:     {"cloze", "sep_verb", "grammar_form"},
+    PracticeMode.mcq:       {"mcq_en_to_de", "mcq_article", "grammar_choice"},
 }
 
 
@@ -1497,7 +1498,12 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
         elif drill_type == "sep_verb":
             typer.echo(f"  {sep_verbs_mod.INSTRUCTION}")
             typer.echo(f"  {prompt}")
-        elif drill_type in ("mcq_en_to_de", "mcq_article"):
+        elif drill_type == "grammar_form":
+            typer.echo(f"  {explainers_mod.instruction_for(item, drill_type) or ''}")
+            typer.echo(f"  {prompt}")
+        elif drill_type in drills.MCQ_TYPES:
+            if drill_type == "grammar_choice":
+                typer.echo(f"  {explainers_mod.instruction_for(item, drill_type) or ''}")
             typer.echo(f"  {prompt}")
             for _i, _choice in enumerate(choices):    # choices is not None here
                 typer.echo(f"    {'ABCD'[_i]}) {_choice}")
@@ -1514,7 +1520,7 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
         res.answered += 1
 
         # ── Grade ──────────────────────────────────────────────────────
-        if drill_type in ("mcq_en_to_de", "mcq_article"):
+        if drill_type in drills.MCQ_TYPES:
             choice_idx = _parse_mcq_choice(user_answer_raw, len(choices))
             if choice_idx is None:
                 # Unrecognised input — count as wrong
@@ -1555,7 +1561,7 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
             elif hot_streak >= 10 and hot_streak % 5 == 0:
                 typer.echo(f"  🔥🔥🔥 {hot_streak} in a row! Unstoppable!")
             typer.echo("")
-        elif drill_type in ("mcq_en_to_de", "mcq_article"):
+        elif drill_type in drills.MCQ_TYPES:
             correct_str = choices[correct_idx]
             typer.echo(
                 f"  ❌ Correct answer: {'ABCD'[correct_idx]}) {correct_str}\n"
@@ -1572,7 +1578,7 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
             hot_streak = 0
 
         # Typo / umlaut-ß note (grade.feedback_note, shared with the API).
-        note = grade_module.feedback_note(is_correct, error_tags, gold_answer)
+        note = grade_module.feedback_note(is_correct, error_tags, gold_answer, item=item)
         if note:
             typer.echo(f"  ✏️  {note}\n")
 

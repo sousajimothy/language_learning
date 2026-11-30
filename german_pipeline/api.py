@@ -43,6 +43,14 @@ Endpoints (JSON):
   answer), ``POST /word-trees/intro``, ``POST /word-trees/status`` and
   ``POST /word-trees/import`` (one-time merge of browser progress, with
   ``dry_run``).  The app itself is served at ``/app/trees/``.
+* ``/explainers/*`` — grammar explainers with exercises (issue #42,
+  ``german_pipeline.explainers``): ``GET /explainers`` (title, summary, page
+  and progress of each), ``GET /explainers/{slug}/exercises`` (the next
+  practice set: due exercises first, then new ones) and
+  ``POST /explainers/{slug}/answers`` (an answer by exercise id; the exercise
+  becomes a review item the first time it is answered, then comes back in
+  ``/queue`` like any other item).  The explainer page itself is
+  ``GET /app/explainers/{slug}``.
 * ``GET  /app/``    — the phone web app (PWA, issue #33): static files from
   ``phone_app/`` (app shell, manifest, service worker).  ``/`` redirects
   there.  All learning logic stays in the engine; the app only shows the
@@ -79,12 +87,12 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from german_pipeline import (daily, drills, goals, grade, sep_verbs, sessions, srs, storage,
-                             streak, word_tree_progress, xp)
+from german_pipeline import (daily, drills, explainers, goals, grade, sep_verbs, sessions, srs,
+                             storage, streak, word_tree_progress, xp)
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -102,8 +110,9 @@ mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 Mode = Literal["mixed", "translate", "articles", "cloze", "mcq"]
-DrillType = Literal["en_to_de", "article", "cloze", "sep_verb", "mcq_en_to_de", "mcq_article"]
-_MCQ = {"mcq_en_to_de", "mcq_article"}
+DrillType = Literal["en_to_de", "article", "cloze", "sep_verb", "grammar_form", "grammar_choice",
+                    "mcq_en_to_de", "mcq_article"]
+_MCQ = drills.MCQ_TYPES
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +135,8 @@ class QueueItem(BaseModel):
         None, description="Leitner box. null marks a new item (never answered); "
                           "show it as 'new'.")
     source: Optional[str] = None
+    help: Optional[str] = Field(None, description="How to answer this drill (sep_verb, grammar exercises).")
+    topic: Optional[str] = Field(None, description="Explainer title for grammar exercises, e.g. 'Konjunktiv II'.")
 
 
 class PlanInfo(BaseModel):
@@ -304,6 +315,45 @@ class SessionOut(BaseModel):
     label: Optional[str] = Field(None, description="e.g. '▲ +12%  (was 68%)' or '(no prior session)'.")
 
 
+class ExplainerInfo(BaseModel):
+    """One grammar explainer (issue #42)."""
+    slug: str
+    title: str
+    summary: str
+    url: str = Field(description="The explainer page, e.g. '/app/explainers/konjunktiv-ii'.")
+    exercises: int
+    practised: int = Field(description="Exercises answered at least once (now review items).")
+    due: int = Field(description="Practised exercises due for review today.")
+
+
+class ExerciseItem(BaseModel):
+    exercise_id: str
+    vocab_id: Optional[int] = Field(None, description="null until the exercise is first answered.")
+    drill_type: Literal["grammar_form", "grammar_choice"]
+    prompt: str
+    choices: Optional[list[str]] = None
+    due: bool
+    box: Optional[int] = None
+    help: Optional[str] = None
+    topic: str
+
+
+class ExerciseSet(BaseModel):
+    slug: str
+    title: str
+    count: int
+    goal: GoalInfo
+    items: list[ExerciseItem]
+
+
+class ExerciseAnswerIn(BaseModel):
+    exercise_id: str = Field(min_length=1, max_length=80)
+    prompt: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(max_length=500)
+    latency_ms: Optional[int] = Field(None, ge=0)
+    session_id: Optional[str] = Field(None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class Example(BaseModel):
     de: str
     en: str = ""
@@ -316,9 +366,10 @@ class AnswerOut(BaseModel):
     expected: str
     error_tags: str = Field(description="'' or e.g. 'typo', 'umlaut', 'near_miss', 'article', 'mcq'; "
                                         "for sep_verb also 'word_order', 'prefix', 'prefix_missing', "
-                                        "'verb_form'.")
+                                        "'verb_form'; for grammar_form 'word_count'.")
     note: Optional[str] = Field(None, description="One line on a typo, an umlaut/ß slip or, for sep_verb, "
-                                                  "the verb position rule (grade.feedback_note).")
+                                                  "the verb position rule; for a wrong answer to a grammar "
+                                                  "exercise, the rule it practises (grade.feedback_note).")
     similarity: Optional[float] = None
     example: Optional[Example] = Field(None, description="Example sentence for the item, if any.")
     review: ReviewInfo
@@ -406,7 +457,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             out.append(QueueItem(
                 vocab_id=item["id"], drill_type=drill_type, prompt=prompt,
                 choices=choices, due=item["due"], box=state.box if state else None,
-                source=item.get("source"),
+                source=item.get("source"), help=_help(item, drill_type),
+                topic=explainers.title_for(item),
             ))
 
         if extra:
@@ -445,44 +497,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         item = _load_item(con, body.vocab_id)
         if item is None:
             raise HTTPException(404, f"No vocab item {body.vocab_id}.")
-        gold = drills.gold_answer(item, body.drill_type)
-        if gold is None:
-            raise HTTPException(422, f"Drill type '{body.drill_type}' does not apply to item {body.vocab_id}.")
-
-        user_answer = body.answer.strip()
-        if body.drill_type in _MCQ:
-            # Same grading as the Practice page: the chosen option must be the right one.
-            correct = user_answer == gold
-            tags = "" if correct else ("mcq article" if body.drill_type == "mcq_article" else "mcq")
-            similarity = None
-        else:
-            correct, tags, similarity = grade.grade(body.drill_type, gold, user_answer)
-
-        today = srs.today()
-        goal_met_before = goals.met_on(con, today)
-        state = storage.record_attempt(
-            con, vocab_id=body.vocab_id, drill_type=body.drill_type, prompt=body.prompt,
-            user_answer=user_answer, is_correct=correct, error_tags=tags,
-            latency_ms=body.latency_ms, on=today, session_id=body.session_id,
-        )
-        earned = xp.attempt_xp(body.drill_type, correct, tags)
-        total = xp.total_xp(con)
-        goal = goals.status(con, today=today)
-        just_met = not goal_met_before and goals.met_on(con, today)
-        st = streak.get_streak(con, today=today)
-        return AnswerOut(
-            vocab_id=body.vocab_id, drill_type=body.drill_type, correct=correct,
-            expected=gold, error_tags=tags, similarity=similarity,
-            note=grade.feedback_note(correct, tags, gold),
-            example=_example(con, item, body.drill_type),
-            review=ReviewInfo(box=state.box, due_date=state.due_date.isoformat(),
-                              label=srs.next_review_label(state.box, state.due_date)),
-            xp=AnswerXp(earned=earned, bonus=xp.has_bonus(body.drill_type), total=total,
-                        level=xp.level_for(total), level_up=xp.level_up(total - earned, total)),
-            goal=AnswerGoal(goal=goal.goal, done=goal.done, met=goal.met, just_met=just_met,
-                            freeze_earned=just_met and st.freeze_earned_today,
-                            freezes=st.freezes),
-        )
+        return _grade_and_save(con, item, body.drill_type, body.prompt, body.answer,
+                               body.latency_ms, body.session_id)
 
     @app.get("/sessions/{session_id}", response_model=SessionOut)
     def session(session_id: str, con: sqlite3.Connection = Depends(get_con)) -> SessionOut:
@@ -495,6 +511,52 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             return SessionOut(session_id=session_id, attempts=stats.attempts,
                               correct=stats.correct, accuracy=stats.pct, comparable=False)
         return SessionOut(comparable=True, **d.as_dict())
+
+    # ── Grammar explainers (issue #42) ────────────────────────────────────
+    def _explainer(slug: str) -> explainers.Explainer:
+        exp = explainers.get(slug)
+        if exp is None:
+            raise HTTPException(404, f"No explainer '{slug}'.")
+        return exp
+
+    @app.get("/explainers", response_model=list[ExplainerInfo])
+    def explainer_list(con: sqlite3.Connection = Depends(get_con)) -> list[ExplainerInfo]:
+        """Every explainer with its progress."""
+        return [ExplainerInfo(slug=e.slug, title=e.title, summary=e.summary,
+                              url=f"/app/explainers/{e.slug}", **explainers.progress(con, e))
+                for e in explainers.all_explainers()]
+
+    @app.get("/explainers/{slug}/exercises", response_model=ExerciseSet)
+    def explainer_exercises(
+        slug: str,
+        n: int = Query(explainers.SET_SIZE, ge=1, le=50, description="Exercises in the set."),
+        con: sqlite3.Connection = Depends(get_con),
+    ) -> ExerciseSet:
+        """The next practice set: due exercises first, then new ones, then the rest.
+        Reads only; an exercise is saved when it is answered."""
+        exp = _explainer(slug)
+        today = srs.today()
+        items = [ExerciseItem(
+            exercise_id=e.exercise.id, vocab_id=e.vocab_id, drill_type=e.exercise.drill_type,
+            prompt=e.exercise.prompt, choices=e.exercise.choices, due=e.due, box=e.box,
+            help=exp.instruction(e.exercise.drill_type), topic=exp.title,
+        ) for e in explainers.exercise_set(con, exp, n=n, today=today)]
+        return ExerciseSet(slug=exp.slug, title=exp.title, count=len(items),
+                           goal=GoalInfo(**goals.status(con, today=today).as_dict()), items=items)
+
+    @app.post("/explainers/{slug}/answers", response_model=AnswerOut)
+    def explainer_answer(slug: str, body: ExerciseAnswerIn,
+                         con: sqlite3.Connection = Depends(get_con)) -> AnswerOut:
+        """Grade and save an answer to an exercise; the exercise becomes a
+        review item (``vocab_items`` row) the first time."""
+        exp = _explainer(slug)
+        ex = exp.exercise(body.exercise_id)
+        if ex is None:
+            raise HTTPException(404, f"No exercise '{body.exercise_id}' in '{slug}'.")
+        vid = explainers.ensure_item(con, exp, ex)        # committed with the answer
+        item = _load_item(con, vid)
+        return _grade_and_save(con, item, ex.drill_type, body.prompt, body.answer,
+                               body.latency_ms, body.session_id)
 
     # ── Word trees in the phone app (issue #36) ───────────────────────────
     def _tree_verb(con: sqlite3.Connection, word: str) -> int:
@@ -539,6 +601,13 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         report = word_tree_progress.import_progress(con, body.progress, dry_run=body.dry_run)
         return TreeImportOut(**report.as_dict())
 
+    # The explainer pages (issue #42) live with their exercises in
+    # german_pipeline/explainers/ (the Streamlit page embeds the same files).
+    @app.get("/app/explainers/{slug}", include_in_schema=False)
+    def explainer_page(slug: str) -> HTMLResponse:
+        exp = _explainer(slug)
+        return HTMLResponse(exp.page.read_text(encoding="utf-8"))
+
     if PHONE_APP_DIR.is_dir():
         @app.get("/", include_in_schema=False)
         def root() -> RedirectResponse:
@@ -551,6 +620,59 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         app.mount("/app", StaticFiles(directory=PHONE_APP_DIR, html=True), name="phone_app")
 
     return app
+
+
+def _grade_and_save(con: sqlite3.Connection, item: dict, drill_type: str, prompt: str,
+                    answer: str, latency_ms: Optional[int], session_id: Optional[str]) -> AnswerOut:
+    """Grade *answer*, save it (``storage.record_attempt``: attempt, schedule,
+    XP, goal in one commit) and build the reply.  Shared by ``/answers`` and
+    the explainer exercises."""
+    vocab_id = item["id"]
+    gold = drills.gold_answer(item, drill_type)
+    if gold is None:
+        con.rollback()                       # e.g. a row just inserted by ensure_item
+        raise HTTPException(422, f"Drill type '{drill_type}' does not apply to item {vocab_id}.")
+
+    user_answer = answer.strip()
+    if drill_type in _MCQ:
+        # Same grading as the Practice page: the chosen option must be the right one.
+        correct = user_answer == gold
+        tags = "" if correct else ("mcq article" if drill_type == "mcq_article" else "mcq")
+        similarity = None
+    else:
+        correct, tags, similarity = grade.grade(drill_type, gold, user_answer)
+
+    today = srs.today()
+    goal_met_before = goals.met_on(con, today)
+    state = storage.record_attempt(
+        con, vocab_id=vocab_id, drill_type=drill_type, prompt=prompt,
+        user_answer=user_answer, is_correct=correct, error_tags=tags,
+        latency_ms=latency_ms, on=today, session_id=session_id,
+    )
+    earned = xp.attempt_xp(drill_type, correct, tags)
+    total = xp.total_xp(con)
+    goal = goals.status(con, today=today)
+    just_met = not goal_met_before and goals.met_on(con, today)
+    st = streak.get_streak(con, today=today)
+    return AnswerOut(
+        vocab_id=vocab_id, drill_type=drill_type, correct=correct,
+        expected=gold, error_tags=tags, similarity=similarity,
+        note=grade.feedback_note(correct, tags, gold, item=item),
+        example=_example(con, item, drill_type),
+        review=ReviewInfo(box=state.box, due_date=state.due_date.isoformat(),
+                          label=srs.next_review_label(state.box, state.due_date)),
+        xp=AnswerXp(earned=earned, bonus=xp.has_bonus(drill_type), total=total,
+                    level=xp.level_for(total), level_up=xp.level_up(total - earned, total)),
+        goal=AnswerGoal(goal=goal.goal, done=goal.done, met=goal.met, just_met=just_met,
+                        freeze_earned=just_met and st.freeze_earned_today,
+                        freezes=st.freezes),
+    )
+
+
+def _help(item: dict, drill_type: str) -> Optional[str]:
+    if drill_type == "sep_verb":
+        return sep_verbs.INSTRUCTION
+    return explainers.instruction_for(item, drill_type)
 
 
 def _load_item(con: sqlite3.Connection, vocab_id: int) -> Optional[dict]:
@@ -570,6 +692,10 @@ def _example(con: sqlite3.Connection, item: dict, drill_type: str) -> Optional[E
         f = sep_verbs.frame(item)
         if f:
             return Example(de=f.sentence, en=f.en_sentence)
+    if drill_type in explainers.DRILL_TYPES:
+        # A choice already shows the whole sentence as the expected answer.
+        made = explainers.example_for(item) if drill_type == explainers.FORM else None
+        return Example(de=made[0], en=made[1]) if made else None
     ex = storage.fetch_example(con, item["id"])
     if ex:
         return Example(**ex)

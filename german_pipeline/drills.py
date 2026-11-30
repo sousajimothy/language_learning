@@ -44,6 +44,14 @@ Drill types
     place of its ``cloze`` drill (built from the same sentence), so the
     eligible list keeps its length and seeded draws stay as they were.
 
+``"grammar_form"`` / ``"grammar_choice"``
+    Exercises from a grammar explainer (issue #42,
+    :mod:`german_pipeline.explainers`): a typed gap-fill (``"würde … warten"``)
+    or a choice between two sentences.  An exercise row gets only its own
+    drill (no ``en_to_de`` etc.), chosen without randomness, so seeded draws
+    for every other item are unchanged; exercise rows are never used as MCQ
+    distractors.
+
 ``"mcq_en_to_de"``
     Prompt: "Which German matches: {en}?" with four labelled options (A–D).
     Answer: user selects A/B/C/D (or 1/2/3/4); graded in cli.py.
@@ -73,7 +81,7 @@ from __future__ import annotations
 import random
 import re
 
-from german_pipeline import sep_verbs
+from german_pipeline import explainers, sep_verbs
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -396,6 +404,7 @@ def _select_mcq_distractors(
     candidates = [
         it for it in pool_items
         if it.get("id") != target_id and _german_display(it) != target_disp
+        and not explainers.is_exercise_item(it)        # grammar exercises (#42)
     ]
 
     def _score(it: dict) -> int:
@@ -505,6 +514,12 @@ def pick_drill(item: dict) -> tuple[str, str, str]:
     de_mit = (item.get("de_mit_artikel") or item.get("de") or "").strip()
     en     = (item.get("en") or "").strip()
 
+    # Grammar exercise (issue #42): its own typed drill only.  (A choice
+    # exercise needs options, which this single-item version doesn't show.)
+    grammar = explainers.make_drill(item)
+    if grammar is not None and grammar[0] == explainers.FORM:
+        return grammar[0], grammar[1], grammar[2]
+
     # Pre-compute cloze once (may be None if item is ineligible)
     cloze_data: tuple[str, str] | None = _make_cloze(item)
     sep_data: tuple[str, str] | None = sep_verbs.make_drill(item)
@@ -542,13 +557,17 @@ MODE_ALLOWED_TYPES: dict[str, set[str] | None] = {
     "mixed":     None,
     "translate": {"en_to_de"},
     "articles":  {"article", "mcq_article"},
-    "cloze":     {"cloze", "sep_verb"},
-    "mcq":       {"mcq_en_to_de", "mcq_article"},
+    "cloze":     {"cloze", "sep_verb", "grammar_form"},
+    "mcq":       {"mcq_en_to_de", "mcq_article", "grammar_choice"},
 }
 
 #: Every drill type :func:`pick_drill_with_pool` can return.
 DRILL_TYPES: tuple[str, ...] = ("en_to_de", "article", "cloze", "sep_verb",
+                                "grammar_form", "grammar_choice",
                                 "mcq_en_to_de", "mcq_article")
+
+#: Drill types answered by choosing one of ``choices`` (graded by equality).
+MCQ_TYPES: frozenset[str] = frozenset({"mcq_en_to_de", "mcq_article", "grammar_choice"})
 
 
 def gold_answer(item: dict, drill_type: str) -> str | None:
@@ -578,6 +597,8 @@ def gold_answer(item: dict, drill_type: str) -> str | None:
     if drill_type == "sep_verb":
         made = sep_verbs.make_drill(item)
         return made[1] if made else None
+    if drill_type in explainers.DRILL_TYPES:
+        return explainers.gold_answer(item, drill_type)
     raise ValueError(f"unknown drill type {drill_type!r}")
 
 
@@ -629,6 +650,13 @@ def pick_drill_with_pool(
       *allowed_types*.  The caller should skip this item and try the next
       candidate.
     """
+    # ── Grammar exercise (issue #42): only its own drill, no rng used ────
+    grammar = explainers.make_drill(item)
+    if grammar is not None:
+        if allowed_types is not None and grammar[0] not in allowed_types:
+            return None
+        return grammar
+
     de_mit = (item.get("de_mit_artikel") or item.get("de") or "").strip()
     en     = (item.get("en") or "").strip()
 

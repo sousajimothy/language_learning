@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from german_pipeline import api, daily, drills, srs, storage
+from german_pipeline import api, daily, drills, explainers, srs, storage
 
 NOUNS = [("Hund", "der Hund", "dog"), ("Katze", "die Katze", "cat"), ("Haus", "das Haus", "house"),
          ("Baum", "der Baum", "tree"), ("Tür", "die Tür", "door"), ("Buch", "das Buch", "book"),
@@ -88,7 +88,8 @@ def test_queue_is_todays_plan_and_hides_answers(client):
     assert plan["reviews_left"] == 1 and plan["new_left"] == 9 and plan["remaining"] == 10
     assert plan["done_for_today"] is False and plan["welcome_back"] is False
     for it in q["items"]:
-        assert set(it) == {"vocab_id", "drill_type", "prompt", "choices", "due", "box", "source"}
+        assert set(it) == {"vocab_id", "drill_type", "prompt", "choices", "due", "box", "source",
+                           "help", "topic"}
 
 
 def test_queue_matches_the_engine_used_by_streamlit(client, db):
@@ -346,7 +347,8 @@ def test_gold_answer_matches_pick_drill_with_pool(db):
             drill_type, _prompt, gold, _choices, _idx = res
             seen.add(drill_type)
             assert drills.gold_answer(item, drill_type) == gold, (item["id"], drill_type)
-    assert seen == set(drills.DRILL_TYPES)
+    # Grammar exercises (#42) are covered in test_explainers.py.
+    assert seen == set(drills.DRILL_TYPES) - set(explainers.DRILL_TYPES)
 
 
 def test_gold_answer_none_when_not_applicable():
