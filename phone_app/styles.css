@@ -156,6 +156,22 @@ main {
 .streak-n { font: 700 24px/1 var(--serif); color: var(--ink); font-variant-numeric: tabular-nums; }
 .streak.lit.today { background: var(--warn-bg); }
 .center .streak { margin: 14px 0 16px; }
+.level { margin: 0 0 18px; text-align: left; }
+.level-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.level-top b { font: 600 17px var(--serif); }
+.level-xp { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.level-bar { height: 6px; border-radius: 999px; background: var(--bg-2); overflow: hidden; }
+.level-bar > span { display: block; height: 100%; background: var(--new); border-radius: inherit; transition: width .4s; }
+.level-next { margin: 6px 0 0; font-size: 13px; color: var(--ink-3); }
+.xp-gain {
+  margin-left: 8px; padding: 1px 8px; border-radius: 999px;
+  background: var(--new-bg); color: var(--new); font-size: 13px; font-weight: 600;
+}
+.xp-session { margin: 4px 0 0; font-weight: 600; color: var(--new); }
+.level-up {
+  margin: 10px 0 6px; padding: 8px 12px; border-radius: 10px;
+  background: var(--new-bg); color: var(--ink); font-weight: 600;
+}
 .ring-row { display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
 .ring { width: 96px; height: 96px; flex: none; }
 .ring circle { fill: none; stroke-width: 10; }

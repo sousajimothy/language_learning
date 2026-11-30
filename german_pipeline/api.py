@@ -18,11 +18,14 @@ Endpoints (JSON):
   ``extra=true`` gives optional "keep going" items (ready and weak items,
   ``storage.select_practice_items``).  Answers are not included.
   ``streak`` is the daily practice streak (issue #11, ``streak.get_streak``)
-  with a ready-to-show ``message``.
+  with a ready-to-show ``message``.  ``xp`` is the total XP, level and XP
+  earned today (issue #12, ``xp.get_progress``).
 * ``POST /answers`` — grade one answer, save it to ``attempts`` and update
   the review schedule (``grade.grade`` + ``storage.record_attempt``).  The
   reply has a feedback ``note`` for typos and umlaut/ß slips
-  (``grade.feedback_note``) and an example sentence for the item.
+  (``grade.feedback_note``) and an example sentence for the item, plus the
+  ``xp`` the answer earned, the new total and level, and ``level_up`` when
+  it crossed a level threshold.
 * ``GET  /app/``    — the phone web app (PWA, issue #33): static files from
   ``phone_app/`` (app shell, manifest, service worker).  ``/`` redirects
   there.  All learning logic stays in the engine; the app only shows the
@@ -63,7 +66,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from german_pipeline import daily, drills, grade, srs, storage, streak
+from german_pipeline import daily, drills, grade, srs, storage, streak, xp
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -135,6 +138,25 @@ class StreakInfo(BaseModel):
     message: str = Field(description="One friendly line to show (never about a lost streak).")
 
 
+class XpInfo(BaseModel):
+    """Total XP and level (issue #12)."""
+    total: int
+    today: int = Field(description="XP earned today (local day).")
+    level: int
+    level_start: int = Field(description="Total XP at which the current level started.")
+    next_level_at: int = Field(description="Total XP at which the next level starts.")
+    to_next: int
+
+
+class AnswerXp(BaseModel):
+    """XP for one answer (issue #12): never negative, 0 for a wrong answer."""
+    earned: int
+    bonus: bool = Field(description="The drill type has a difficulty bonus (cloze, article).")
+    total: int
+    level: int
+    level_up: Optional[int] = Field(None, description="The new level when this answer reached one.")
+
+
 class Queue(BaseModel):
     date: str
     count: int
@@ -142,6 +164,7 @@ class Queue(BaseModel):
     extra: bool = Field(description="True for 'keep going' items beyond today's plan.")
     plan: PlanInfo
     streak: StreakInfo
+    xp: XpInfo
     items: list[QueueItem]
 
 
@@ -168,6 +191,7 @@ class AnswerOut(BaseModel):
     similarity: Optional[float] = None
     example: Optional[Example] = Field(None, description="Example sentence for the item, if any.")
     review: ReviewInfo
+    xp: AnswerXp
 
 
 # ---------------------------------------------------------------------------
@@ -275,6 +299,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                      due_count=sum(i.due for i in out), extra=extra,
                      plan=PlanInfo(**plan.as_dict()),
                      streak=StreakInfo(**streak.get_streak(con, today=plan.today).as_dict()),
+                     xp=XpInfo(**xp.get_progress(con, today=plan.today).as_dict()),
                      items=out)
 
     @app.post("/answers", response_model=AnswerOut)
@@ -301,6 +326,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             user_answer=user_answer, is_correct=correct, error_tags=tags,
             latency_ms=body.latency_ms,
         )
+        earned = xp.attempt_xp(body.drill_type, correct, tags)
+        total = xp.total_xp(con)
         return AnswerOut(
             vocab_id=body.vocab_id, drill_type=body.drill_type, correct=correct,
             expected=gold, error_tags=tags, similarity=similarity,
@@ -308,6 +335,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             example=_example(con, item, body.drill_type),
             review=ReviewInfo(box=state.box, due_date=state.due_date.isoformat(),
                               label=srs.next_review_label(state.box, state.due_date)),
+            xp=AnswerXp(earned=earned, bonus=xp.has_bonus(body.drill_type), total=total,
+                        level=xp.level_for(total), level_up=xp.level_up(total - earned, total)),
         )
 
     if PHONE_APP_DIR.is_dir():

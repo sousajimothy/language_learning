@@ -102,6 +102,26 @@
       h('span', { class: 'streak-msg' }, st.message));
   }
 
+  const fmtXp = (n) => Number(n).toLocaleString('en-US').replace(/,/g, ' ');
+
+  // Level and XP (issue #12): total XP, a bar through the current level.
+  function levelRow(x) {
+    if (!x) return null;
+    const span = x.next_level_at - x.level_start;
+    const frac = span ? Math.min(1, (x.total - x.level_start) / span) : 0;
+    return h('div', { class: 'level' },
+      h('div', { class: 'level-top' },
+        h('b', {}, `Level ${x.level}`),
+        h('span', { class: 'level-xp' }, `${fmtXp(x.total)} XP`)),
+      h('div', { class: 'level-bar', role: 'progressbar', 'aria-label': `Level ${x.level} progress`,
+        'aria-valuemin': String(x.level_start), 'aria-valuemax': String(x.next_level_at),
+        'aria-valuenow': String(x.total) },
+        h('span', { style: `width:${(frac * 100).toFixed(1)}%` })),
+      h('p', { class: 'level-next' },
+        `${fmtXp(x.to_next)} XP to Level ${x.level + 1}`,
+        x.today ? ` · +${fmtXp(x.today)} today` : ''));
+  }
+
   // ───────────── Screens ─────────────
   function showError(message, retry) {
     show(h('div', { class: 'card' },
@@ -125,6 +145,7 @@
     parts.push(h('h1', { class: 'hello' }, greeting()));
     parts.push(h('p', { class: 'date' }, longDate(q.date)));
     parts.push(streakLine(q.streak));
+    parts.push(levelRow(q.xp));
 
     parts.push(h('div', { class: 'ring-row' },
       ring(p.done_today, p.planned_today),
@@ -287,7 +308,10 @@
 
     const isMcq = Array.isArray(it.choices) && it.choices.length;
     const fb = h('div', { class: `feedback ${kind}`, role: 'status' },
-      h('p', { class: 'verdict' }, res.correct ? '✓ ' : '✗ ', verdict),
+      h('p', { class: 'verdict' }, res.correct ? '✓ ' : '✗ ', verdict,
+        res.xp && res.xp.earned ? h('span', { class: 'xp-gain' }, `+${res.xp.earned} XP`) : null),
+      res.xp && res.xp.level_up ? h('p', { class: 'level-up' },
+        `🎉 Level up! You reached Level ${res.xp.level_up}.`) : null,
       h('p', { class: 'expected', lang: 'de' }, res.expected),
       !res.correct && !isMcq
         ? h('p', { class: 'yours' }, answer.trim() ? ['You wrote: ', h('s', { lang: 'de' }, answer.trim())] : 'No answer given.')
@@ -320,7 +344,12 @@
       h('p', { class: 'big' }, `${ok} / ${n}`),
       h('p', { class: 'muted' }, `correct${n - ok ? ` · ${plural(n - ok, 'word')} to see again soon` : ''}`),
     ];
+    const earned = S.results.reduce((sum, r) => sum + ((r.xp && r.xp.earned) || 0), 0);
+    const levelUp = Math.max(0, ...S.results.map((r) => (r.xp && r.xp.level_up) || 0));
+    parts.push(h('p', { class: 'xp-session' }, `+${fmtXp(earned)} XP this session`));
+    if (levelUp) parts.push(h('p', { class: 'level-up' }, `🎉 Level up! You reached Level ${levelUp}.`));
     if (q && q.streak) parts.push(streakLine(q.streak));
+    if (q && q.xp) parts.push(levelRow(q.xp));
     const actions = [];
     if (q && q.plan.done_for_today) {
       parts.push(h('p', { class: 'note done' }, h('b', {}, 'Done for today. '),

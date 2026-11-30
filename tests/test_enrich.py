@@ -238,12 +238,12 @@ def test_migration_v2_adds_columns(tmp_path):
     con = storage.connect(path)
     assert [it["id"] for it in enrich.pending_items(con)] == [1]   # works before migrating
     storage.init_db(con)
-    assert storage.schema_version(con) == 2
+    assert storage.schema_version(con) == storage.SCHEMA_VERSION
     vcols = {r[1] for r in con.execute("PRAGMA table_info(vocab_items)")}
     ecols = {r[1] for r in con.execute("PRAGMA table_info(examples)")}
     assert {"plural", "enriched_at"} <= vcols and "cloze" in ecols
     storage.init_db(con)                                  # idempotent
-    assert storage.schema_version(con) == 2
+    assert storage.schema_version(con) == storage.SCHEMA_VERSION
 
 
 def test_cli_dry_run_is_read_only(tmp_path):

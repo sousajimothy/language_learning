@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from german_pipeline import srs
+from german_pipeline import srs, xp
 
 # ---------------------------------------------------------------------------
 # DDL — one constant per table keeps init_db() easy to extend
@@ -99,7 +99,8 @@ CREATE TABLE IF NOT EXISTS attempts (
     is_correct  INTEGER NOT NULL,
     error_tags  TEXT,
     latency_ms  INTEGER,
-    ts          TEXT    NOT NULL
+    ts          TEXT    NOT NULL,
+    xp          INTEGER NOT NULL DEFAULT 0   -- XP earned (german_pipeline.xp, #12)
 );
 """
 
@@ -209,7 +210,7 @@ _ALL_DDL = [
 
 #: Schema version stored in ``PRAGMA user_version``.  Bump it and add a step
 #: to ``_migrate`` when existing DBs need data changes, not just new tables.
-SCHEMA_VERSION: int = 2
+SCHEMA_VERSION: int = 3
 
 #: Seconds a connection waits for a lock held by another process before
 #: "database is locked".  On the Pi the API (phone) and Streamlit (admin)
@@ -266,6 +267,12 @@ def _migrate(con: sqlite3.Connection) -> None:
         _add_column_if_missing(con, "vocab_items", "enriched_at", "TEXT")
         _add_column_if_missing(con, "examples", "cloze", "TEXT")
         version = 2
+    if version < 3:
+        # v3 (#12): XP per answer, earned once when the answer is saved.
+        # Answers given before XP existed get theirs from the same rules.
+        _add_column_if_missing(con, "attempts", "xp", "INTEGER NOT NULL DEFAULT 0")
+        xp.backfill(con)
+        version = 3
     con.execute(f"PRAGMA user_version = {int(version)}")
 
 
@@ -292,8 +299,8 @@ def record_attempt(
 ) -> srs.ReviewState:
     """Log one practice answer and update the item's review schedule.
 
-    The ``attempts`` row and the ``review_state`` update are committed
-    together.  *ts* defaults to now (UTC ISO); *on* is the schedule day and
+    The ``attempts`` row (with the answer's XP, ``xp.attempt_xp``) and the
+    ``review_state`` update are committed together.  *ts* defaults to now (UTC ISO); *on* is the schedule day and
     defaults to today (local).  Returns the item's new review state.
     """
     if ts is None:
@@ -302,10 +309,11 @@ def record_attempt(
         con.execute(
             "INSERT INTO attempts "
             "(vocab_id, drill_type, prompt, user_answer, is_correct, "
-            " error_tags, latency_ms, ts) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " error_tags, latency_ms, ts, xp) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (vocab_id, drill_type, prompt, user_answer, int(is_correct),
-             error_tags, latency_ms, ts),
+             error_tags, latency_ms, ts,
+             xp.attempt_xp(drill_type, bool(is_correct), error_tags)),
         )
         state = srs.record_answer(
             con, vocab_id, bool(is_correct), on=on, latency_ms=latency_ms,
