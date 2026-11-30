@@ -352,6 +352,59 @@ trügen trügt trog getrogen
 zeihen zeiht zieh geziehen
 geschehen geschieht geschah geschehen
 gelingen gelingt gelang gelungen
+backen bäckt backte gebacken
+bergen birgt barg geborgen
+bersten birst barst geborsten
+blasen bläst blies geblasen
+dreschen drischt drosch gedroschen
+dringen dringt drang gedrungen
+erlöschen erlischt erlosch erloschen
+erschrecken erschrickt erschrak erschrocken
+fechten ficht focht gefochten
+flechten flicht flocht geflochten
+gebären gebiert gebar geboren
+gedeihen gedeiht gedieh gediehen
+genesen genest genas genesen
+gleiten gleitet glitt geglitten
+hauen haut haute gehauen
+kneifen kneift kniff gekniffen
+mahlen mahlt mahlte gemahlen
+melken melkt molk gemolken
+misslingen misslingt misslang misslungen
+preisen preist pries gepriesen
+quellen quillt quoll gequollen
+reiben reibt rieb gerieben
+ringen ringt rang gerungen
+rinnen rinnt rann geronnen
+saufen säuft soff gesoffen
+saugen saugt sog gesogen
+schaffen schafft schuf geschaffen
+schelten schilt schalt gescholten
+scheren schert schor geschoren
+schinden schindet schund geschunden
+schleifen schleift schliff geschliffen
+schlingen schlingt schlang geschlungen
+schmeißen schmeißt schmiss geschmissen
+schmelzen schmilzt schmolz geschmolzen
+schreiten schreitet schritt geschritten
+schwellen schwillt schwoll geschwollen
+schwingen schwingt schwang geschwungen
+schwören schwört schwor geschworen
+sieden siedet sott gesotten
+sinnen sinnt sann gesonnen
+spalten spaltet spaltete gespalten
+speien speit spie gespien
+spinnen spinnt spann gesponnen
+sprießen sprießt spross gesprossen
+stecken steckt stak gesteckt
+stieben stiebt stob gestoben
+verderben verdirbt verdarb verdorben
+verdrießen verdrießt verdross verdrossen
+wägen wägt wog gewogen
+weben webt wob gewoben
+winden windet wand gewunden
+wringen wringt wrang gewrungen
+salzen salzt salzte gesalzen
 """
 
 #: ``{infinitive: (3sg present, past stem, participle)}``.
@@ -360,9 +413,20 @@ STRONG_VERBS: dict[str, tuple[str, str, str]] = {
     for p in (line.split() for line in STRONG_VERBS_TABLE.strip().splitlines())
 }
 
+#: Table verbs that are also used with regular (weak) forms, by meaning or
+#: region: both sets are matched (``schuf`` / ``schaffte``, ``erschrak`` /
+#: ``erschreckt``, ``wog`` / ``wiegte``).
+ALSO_WEAK = frozenset("""
+    backen erschrecken hängen hauen melken saugen schaffen schleifen senden stecken
+    wenden wiegen weben weichen mahlen salzen spalten schwellen
+""".split())
+
 #: Table verbs whose participle has no ``ge-`` of its own to drop when an
 #: inseparable prefix is added (they are prefixed themselves).
-_OWN_PREFIX = frozenset("vergessen befehlen empfehlen gewinnen beginnen verlieren geschehen gelingen".split())
+_OWN_PREFIX = frozenset("""
+    vergessen befehlen empfehlen gewinnen beginnen verlieren geschehen gelingen misslingen
+    erlöschen erschrecken gebären gedeihen genesen verderben verdrießen
+""".split())
 #: Verbs that look prefixed but are not (``an|tworten``).
 NOT_PREFIXED = frozenset("antworten arbeiten ändern achten ahnen atmen erben ernten".split())
 
@@ -409,7 +473,8 @@ class VerbForms:
     forms: frozenset[str]                # every form that is one token
     finite: frozenset[str]               # finite forms of the base verb (split clauses)
     prefix: Optional[str] = None         # separable prefix that may stand alone
-    participle: Optional[str] = None
+    participle: Optional[str] = None     # the main past participle
+    participles: tuple[str, ...] = ()    # all of them (strong and weak for ALSO_WEAK verbs)
 
 
 def _stem(inf: str) -> tuple[str, bool]:
@@ -423,34 +488,46 @@ def _stem(inf: str) -> tuple[str, bool]:
     return inf, False
 
 
-def _simple_verb(inf: str, *, no_ge: bool = False) -> tuple[set[str], set[str], str]:
-    """``(finite, nonfinite, participle)`` of a verb without a separable prefix."""
-    finite: set[str] = set()
-    nonfinite: set[str] = {inf, inf + "d"}            # infinitive, Partizip I
+def _weak(inf: str, *, no_ge: bool) -> tuple[set[str], str]:
+    """Regular (weak) finite forms and participle of *inf*."""
     stem, el_er = _stem(inf)
+    e = "e" if _needs_e(stem) else ""
+    if el_er:
+        finite = {stem[:-2] + stem[-1] + "e", stem + "e", stem + "st", stem + "t", inf}
+    else:
+        finite = {stem + "e", stem + ("t" if _sibilant(stem) else e + "st"), stem + e + "t", inf, stem}
+    past = stem + e + "te"
+    finite |= {past, past + "st", past + "n", past + "t"}
+    part = ("" if no_ge or inf.endswith("ieren") else "ge") + stem + e + "t"
+    return finite, part
+
+
+def _simple_verb(inf: str, *, no_ge: bool = False) -> tuple[set[str], set[str], list[str]]:
+    """``(finite, nonfinite, participles)`` of a verb without a separable
+    prefix; the first participle is the main one."""
+    nonfinite: set[str] = {inf, inf + "d"}            # infinitive, Partizip I
+    stem, _el_er = _stem(inf)
     if inf in STRONG_VERBS:
         third, past, part = STRONG_VERBS[inf]
-        finite |= {stem + "e", inf, third, _second_person(third), stem + ("et" if _needs_e(stem) else "t")}
+        finite = {stem + "e", inf, third, _second_person(third), stem + ("et" if _needs_e(stem) else "t")}
         finite |= set(_IRREGULAR_PRESENT.get(inf, ()))
         if past.endswith("e"):                          # dachte, wusste, konnte
             finite |= {past, past + "st", past + "n", past + "t"}
         else:
             finite |= {past, past + "st", past + "est", past + "en", past + "t", past + "et"}
-        finite |= {stem + "e"}                          # imperative / subjunctive
-        finite.add(stem)
+        finite.add(stem)                                # imperative
+        parts = [part]
+        if inf in ALSO_WEAK:
+            weak_finite, weak_part = _weak(inf, no_ge=inf in _OWN_PREFIX)   # erschreckt
+            finite |= weak_finite
+            parts.append(weak_part)
+        if no_ge:
+            parts = [p[2:] if p.startswith("ge") and inf not in _OWN_PREFIX else p for p in parts]
     else:
-        e = "e" if _needs_e(stem) else ""
-        if el_er:
-            finite |= {stem[:-2] + stem[-1] + "e", stem + "e", stem + "st", stem + "t", inf}
-        else:
-            finite |= {stem + "e", stem + ("t" if _sibilant(stem) else e + "st"), stem + e + "t", inf, stem}
-        past = stem + e + "te"
-        finite |= {past, past + "st", past + "n", past + "t"}
-        part = ("" if no_ge or inf.endswith("ieren") else "ge") + stem + e + "t"
-    if no_ge and part.startswith("ge") and inf not in _OWN_PREFIX:
-        part = part[2:]
-    nonfinite.add(part)
-    return finite, nonfinite, part
+        finite, part = _weak(inf, no_ge=no_ge)
+        parts = [part]
+    nonfinite |= set(parts)
+    return finite, nonfinite, parts
 
 
 def verb_forms(infinitive: str) -> VerbForms:
@@ -462,9 +539,9 @@ def verb_forms(infinitive: str) -> VerbForms:
     inf = infinitive.lower().strip()
     prefix = None if inf in STRONG_VERBS or inf in NOT_PREFIXED else _verb_prefix(inf)
     if prefix is None:
-        finite, nonfinite, part = _simple_verb(inf)
-        forms = finite | nonfinite | {part + e for e in _ADJ_ENDINGS}
-        return VerbForms(frozenset(forms), frozenset(finite), None, part)
+        finite, nonfinite, parts = _simple_verb(inf)
+        forms = finite | nonfinite | {p + e for p in parts for e in _ADJ_ENDINGS}
+        return VerbForms(frozenset(forms), frozenset(finite), None, parts[0], tuple(parts))
 
     base = inf[len(prefix):]
     forms: set[str] = {inf, inf + "d"}
@@ -477,15 +554,17 @@ def verb_forms(infinitive: str) -> VerbForms:
         sep_prefix = prefix
         forms |= {prefix + f for f in base_vf.finite}          # "dass er aufsteht"
         forms.add(prefix + "zu" + base)                         # "aufzustehen"
-        parts.append(prefix + (base_vf.participle or ""))
+        parts += [prefix + p for p in base_vf.participles]
+        main = parts[0]
     if prefix in INSEPARABLE or prefix in TWO_WAY:
-        fin, _nonfin, p = _simple_verb(base, no_ge=True)
+        fin, _nonfin, insep_parts = _simple_verb(base, no_ge=True)
         forms |= {prefix + f for f in fin}
-        parts.append(prefix + p)
+        parts += [prefix + p for p in insep_parts]
+        # Two-way verbs are mostly inseparable (überprüft, unterhalten): that participle is the main one.
+        main = prefix + insep_parts[0]
     for p in parts:
         forms |= {p} | {p + e for e in _ADJ_ENDINGS}
-    # Two-way verbs are mostly inseparable (überprüft, unterhalten): that participle first.
-    return VerbForms(frozenset(forms), split_finite, sep_prefix, parts[-1])
+    return VerbForms(frozenset(forms), split_finite, sep_prefix, main, tuple(parts))
 
 
 def _verb_prefix(inf: str) -> Optional[str]:
