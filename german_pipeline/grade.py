@@ -46,6 +46,8 @@ Error tags
                  otherwise a mistake.
 ``"word_order"`` / ``"prefix"`` / ``"prefix_missing"`` / ``"verb_form"``
                  ``sep_verb`` drills only (:mod:`german_pipeline.sep_verbs`).
+``"word_count"`` ``grammar_form`` drills only (:mod:`german_pipeline.explainers`):
+                 a different number of words than the gaps.
 
 :func:`feedback_note` turns the tags into one short line for any UI.
 """
@@ -194,6 +196,12 @@ def grade(
         ok, tags = sep_verbs.grade_answer(gold_answer, user_answer)
         return ok, tags, None
 
+    # ── Grammar explainer exercises (issue #42): words in any order ───────
+    if drill_type == "grammar_form":
+        from german_pipeline import explainers
+        ok, tags = explainers.grade_answer(gold_answer, user_answer)
+        return ok, tags, None
+
     norm_gold = _normalize(gold_answer)
     norm_user = _normalize(user_answer)
 
@@ -235,13 +243,21 @@ def grade(
     return False, "", ratio
 
 
-def feedback_note(is_correct: bool, error_tags: str, expected: str) -> str | None:
+def feedback_note(is_correct: bool, error_tags: str, expected: str,
+                  item: dict | None = None) -> str | None:
     """One short line explaining a flagged answer, or ``None``.
 
     Shared by the phone app (through the API), the Practice page and the CLI
-    so every UI words typo and umlaut feedback the same way.
+    so every UI words typo and umlaut feedback the same way.  With *item*, a
+    wrong answer to a grammar explainer exercise (issue #42) gets the rule
+    the exercise practises.
     """
     tags = set((error_tags or "").split())
+    if item is not None:
+        from german_pipeline import explainers
+        rule_note = explainers.feedback_note(item, is_correct, error_tags, expected)
+        if rule_note:
+            return rule_note
     from german_pipeline import sep_verbs   # sep_verbs imports this module
     sep_note = sep_verbs.feedback_note(is_correct, error_tags, expected)
     if sep_note:

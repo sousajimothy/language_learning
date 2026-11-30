@@ -28,7 +28,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import daily, drills, goals, latency, sep_verbs, sessions, srs, storage, streak, xp
+from german_pipeline import (daily, drills, explainers, goals, latency, sep_verbs, sessions, srs,
+                             storage, streak, xp)
 from german_pipeline import grade as grade_module
 from ui_utils import (
     MODE_ALLOWED_TYPES,
@@ -54,6 +55,8 @@ DRILL_LABELS: dict[str, tuple[str, str]] = {
     "mcq_article":   ("MCQ",        "#DD6B20"),
     "cloze":         ("Cloze",      "#38B2AC"),
     "sep_verb":      ("Verb",       "#2F855A"),
+    "grammar_form":   ("Grammar",    "#B7791F"),
+    "grammar_choice": ("Grammar",    "#B7791F"),
 }
 
 MODE_META: dict[str, tuple[str, str, str]] = {
@@ -661,21 +664,26 @@ elif phase == "question":
         st.markdown(_drill_badge_html(drill_type, bool(current.get("new"))),
                     unsafe_allow_html=True)
 
-        if drill_type in ("cloze", "sep_verb"):
+        if drill_type in ("cloze", "sep_verb", "grammar_form"):
+            heading = {"sep_verb": "Fill in the verb",
+                       "grammar_form": explainers.title_for(current) or "Fill in the blank",
+                       }.get(drill_type, "Fill in the blank")
             st.markdown(
                 '<div style="font-size:0.75rem;color:color-mix(in srgb, var(--text-color) 35%, transparent);'
                 'text-transform:uppercase;letter-spacing:0.07em;margin-bottom:0.5rem;">'
-                f'{"Fill in the verb" if drill_type == "sep_verb" else "Fill in the blank"}</div>',
+                f'{heading}</div>',
                 unsafe_allow_html=True,
             )
         if drill_type == "sep_verb":
             st.caption(sep_verbs.INSTRUCTION)
+        elif drill_type in explainers.DRILL_TYPES:
+            st.caption(explainers.instruction_for(current, drill_type) or "")
         st.markdown(
             f'<div class="question-prompt">{prompt}</div>',
             unsafe_allow_html=True,
         )
 
-        is_mcq = drill_type in ("mcq_en_to_de", "mcq_article")
+        is_mcq = drill_type in drills.MCQ_TYPES
 
         if is_mcq:
             labels          = list("ABCD"[: len(choices)])
@@ -777,6 +785,7 @@ elif phase == "question":
             "user_answer": user_answer,
             "gold_answer": gold_answer,
             "drill_type":  drill_type,
+            "item":        item,
             "choices":     choices,
             "correct_idx": correct_idx,
             "srs_box":     review.box,
@@ -838,7 +847,7 @@ elif phase == "answer":
 
     gold_html = res["gold_answer"]
 
-    if res["drill_type"] in ("mcq_en_to_de", "mcq_article") and not res["is_correct"]:
+    if res["drill_type"] in drills.MCQ_TYPES and not res["is_correct"]:
         ci   = res["correct_idx"]
         gold_html = f"{'ABCD'[ci]}) {res['choices'][ci]}"
 
@@ -847,7 +856,8 @@ elif phase == "answer":
         if not res["is_correct"] else ""
     )
     # Typo / umlaut-ß note (grade.feedback_note, shared with the API).
-    note = grade_module.feedback_note(res["is_correct"], res["error_tags"], res["gold_answer"])
+    note = grade_module.feedback_note(res["is_correct"], res["error_tags"], res["gold_answer"],
+                                      item=res.get("item"))
     if note:
         your_html += f'<div class="result-detail">✏️ {html_escape(note)}</div>'
 

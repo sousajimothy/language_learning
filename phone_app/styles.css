@@ -134,6 +134,7 @@ main {
   cursor: pointer;
   text-decoration: none;
 }
+a.btn { color: var(--ink); }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: .55; cursor: default; }
 .btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
