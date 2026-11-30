@@ -184,6 +184,8 @@ main {
   margin-left: 8px; padding: 1px 8px; border-radius: 999px;
   background: var(--new-bg); color: var(--new); font-size: 13px; font-weight: 600;
 }
+.delta { margin: 2px 0 0; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.delta.up { color: var(--good); }
 .xp-session { margin: 4px 0 0; font-weight: 600; color: var(--new); }
 .level-up {
   margin: 10px 0 6px; padding: 8px 12px; border-radius: 10px;

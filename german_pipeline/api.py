@@ -30,6 +30,10 @@ Endpoints (JSON):
   it crossed a level threshold, and ``goal``: progress towards today's goal,
   ``just_met`` when this answer met it and ``freeze_earned`` when that
   earned a streak freeze.
+* ``GET  /sessions/{id}`` — a practice session's accuracy and the change
+  since the previous session with at least 3 answers (issue #17,
+  ``sessions.delta``).  The client sends the same ``session_id`` with each
+  answer of a session.
 * ``GET  /app/``    — the phone web app (PWA, issue #33): static files from
   ``phone_app/`` (app shell, manifest, service worker).  ``/`` redirects
   there.  All learning logic stays in the engine; the app only shows the
@@ -70,7 +74,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from german_pipeline import daily, drills, goals, grade, srs, storage, streak, xp
+from german_pipeline import daily, drills, goals, grade, sessions, srs, storage, streak, xp
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -205,6 +209,25 @@ class AnswerIn(BaseModel):
     prompt: str = Field(min_length=1, max_length=2000, description="The prompt as received from /queue.")
     answer: str = Field(max_length=500, description="Typed answer, or the chosen option for MCQ drills.")
     latency_ms: Optional[int] = Field(None, ge=0)
+    session_id: Optional[str] = Field(
+        None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
+        description="Practice session this answer belongs to (issue #17); the client makes "
+                    "one id per session. Answers without one are not compared.")
+
+
+class SessionOut(BaseModel):
+    """A practice session compared with the previous one (issue #17)."""
+    session_id: str
+    attempts: int
+    correct: int
+    accuracy: int = Field(description="Whole percent.")
+    comparable: bool = Field(description=f"At least {sessions.MIN_ATTEMPTS} answers; "
+                                         "shorter sessions are not compared.")
+    previous_accuracy: Optional[int] = None
+    previous_attempts: Optional[int] = None
+    points: Optional[int] = Field(None, description="Change in percentage points.")
+    direction: Optional[Literal["up", "down", "same"]] = None
+    label: Optional[str] = Field(None, description="e.g. '▲ +12%  (was 68%)' or '(no prior session)'.")
 
 
 class Example(BaseModel):
@@ -363,7 +386,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         state = storage.record_attempt(
             con, vocab_id=body.vocab_id, drill_type=body.drill_type, prompt=body.prompt,
             user_answer=user_answer, is_correct=correct, error_tags=tags,
-            latency_ms=body.latency_ms, on=today,
+            latency_ms=body.latency_ms, on=today, session_id=body.session_id,
         )
         earned = xp.attempt_xp(body.drill_type, correct, tags)
         total = xp.total_xp(con)
@@ -383,6 +406,18 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                             freeze_earned=just_met and st.freeze_earned_today,
                             freezes=st.freezes),
         )
+
+    @app.get("/sessions/{session_id}", response_model=SessionOut)
+    def session(session_id: str, con: sqlite3.Connection = Depends(get_con)) -> SessionOut:
+        """A session's accuracy and the change since the previous session."""
+        stats = sessions.session_stats(con, session_id)
+        if stats is None:
+            raise HTTPException(404, "No answers in this session.")
+        d = sessions.delta(con, session_id)
+        if d is None:
+            return SessionOut(session_id=session_id, attempts=stats.attempts,
+                              correct=stats.correct, accuracy=stats.pct, comparable=False)
+        return SessionOut(comparable=True, **d.as_dict())
 
     if PHONE_APP_DIR.is_dir():
         @app.get("/", include_in_schema=False)
