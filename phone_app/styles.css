@@ -156,6 +156,23 @@ main {
 .streak-n { font: 700 24px/1 var(--serif); color: var(--ink); font-variant-numeric: tabular-nums; }
 .streak.lit.today { background: var(--warn-bg); }
 .center .streak { margin: 14px 0 16px; }
+.goal-line {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px;
+  margin: 0 0 14px; font-size: 15px; color: var(--ink-2); text-align: left;
+}
+.goal-line b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.goal-line.met .goal-main { color: var(--good); }
+.goal-line.met b { color: var(--good); }
+.goal-freeze { font-size: 13px; color: var(--ink-3); }
+.goal-pill {
+  flex: none; padding: 2px 8px; border-radius: 999px; background: var(--bg-2);
+  font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums;
+}
+.goal-pill.met { background: var(--good-bg); color: var(--good); }
+.goal-up {
+  margin: 10px 0 6px; padding: 8px 12px; border-radius: 10px;
+  background: var(--good-bg); color: var(--ink); font-weight: 600;
+}
 .level { margin: 0 0 18px; text-align: left; }
 .level-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
 .level-top b { font: 600 17px var(--serif); }

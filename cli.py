@@ -62,6 +62,8 @@ from german_pipeline import ingest_export
 from german_pipeline import storage
 from german_pipeline import streak as streak_mod
 from german_pipeline import xp as xp_mod
+from german_pipeline import goals as goals_mod
+from german_pipeline import srs as srs_mod
 
 app = typer.Typer(
     name="german-pipeline",
@@ -419,6 +421,7 @@ def _print_stats_block(
         + (f"   Total XP       : {_fmt_xp(progress.total)}  (Level {progress.level}, "
            f"{_fmt_xp(progress.to_next)} to Level {progress.level + 1})\n"
            if progress else "")
+        + (f"   Streak freezes : {_freeze_text(day_streak)}\n" if day_streak else "")
     )
 
 
@@ -1307,7 +1310,9 @@ def practice(
         notes = f"  [mode={mode.value}]" if mode != PracticeMode.mixed else ""
         notes += f"  (seed={seed})" if seed is not None else ""
         # Daily streak (issue #11): reads attempts only, never touches the RNG.
-        typer.echo(f"🔥 {streak_mod.message(streak_mod.get_streak(con))}")
+        day_streak = streak_mod.get_streak(con)
+        typer.echo(f"🔥 {streak_mod.message(day_streak)}")
+        typer.echo(_goal_line(goals_mod.status(con), day_streak))
         if extra:
             _practice_extra(con, n or 10, source, source_prefix, seed, mode,
                             allowed_types, rng, notes)
@@ -1537,6 +1542,9 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
         # ── Log attempt + update the review schedule (srs.py) ─────────
         # Committed per answer.  latency_ms goes on to
         # srs.interval_days, the hook for TODO(srs-latency).
+        # The daily goal is stored as met by record_attempt (issue #35).
+        today = srs_mod.today()
+        goal_met_before = goals_mod.met_on(con, today)
         storage.record_attempt(
             con,
             vocab_id=item["id"],
@@ -1546,7 +1554,14 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
             is_correct=is_correct,
             error_tags=error_tags,
             latency_ms=latency_ms,
+            on=today,
         )
+        if not goal_met_before and goals_mod.met_on(con, today):
+            typer.echo("  🎯 Daily goal reached!")
+            st = streak_mod.get_streak(con, today=today)
+            if st.freeze_earned_today:
+                typer.echo(f"  🧊 You earned a streak freeze ({st.freezes} of {st.freeze_cap}).")
+            typer.echo("")
         earned = xp_mod.attempt_xp(drill_type, is_correct, error_tags)
         res.xp_earned += earned
         res.xp_bonus = res.xp_bonus or (earned > 0 and xp_mod.has_bonus(drill_type))
@@ -1582,7 +1597,31 @@ def _xp_lines(con, res: _SessionResult) -> str:
         f"   XP earned      : +{_fmt_xp(res.xp_earned)}{bonus}\n"
         f"   Total XP       : {_fmt_xp(p.total)}  →  Level {p.level} 🏅\n"
         f"   XP to next lvl : {_fmt_xp(p.to_next)}\n"
+        f"   Daily goal     : {_goal_value(goals_mod.status(con))}\n"
     )
+
+
+def _goal_value(g: "goals_mod.GoalStatus") -> str:
+    """'12/20 today' or '20/20 today ✓' (issue #35)."""
+    return f"{g.done}/{g.goal} today" + (" ✓" if g.met else "")
+
+
+def _freeze_text(st: "streak_mod.Streak") -> str:
+    """'1 streak freeze (of 2)' or when the next one comes (issue #35)."""
+    if st.freezes:
+        s = "s" if st.freezes != 1 else ""
+        have = f"{st.freezes} streak freeze{s} (of {st.freeze_cap})"
+        return have if st.next_freeze_in is None else (
+            f"{have}, next after {st.next_freeze_in} more goal day"
+            f"{'s' if st.next_freeze_in != 1 else ''}")
+    n = st.next_freeze_in or 0
+    return f"a streak freeze after {n} more goal day{'s' if n != 1 else ''}"
+
+
+def _goal_line(g: "goals_mod.GoalStatus", st: "streak_mod.Streak") -> str:
+    """Start-of-session line: today's goal and the streak freezes."""
+    head = "🎯 Daily goal met" if g.met else "🎯 Daily goal"
+    return f"{head}: {g.done}/{g.goal} today · 🧊 {_freeze_text(st)}"
 
 
 @app.command("stats")
@@ -2631,6 +2670,39 @@ def plan_cmd(
     upcoming = [(d, n) for d, n in plan.forecast if d > plan.today]
     if upcoming:
         typer.echo("  Next days: " + " · ".join(f"{d:%a} {n}" for d, n in upcoming))
+
+
+@app.command("goal")
+def goal_cmd(
+    new_goal: Optional[int] = typer.Argument(
+        None, help=f"Set the daily goal ({daily_plan.GOAL_RANGE[0]}–{daily_plan.GOAL_RANGE[1]}).",
+    ),
+    db: Path = typer.Option(_DEFAULT_DB, "--db", help="Path to the SQLite database file.",
+                            show_default=True),
+) -> None:
+    """Show today's goal, the streak and streak freezes; or set the daily goal.
+
+    The goal is the daily review goal of today's plan (also set under
+    "Daily goal" on the Practice page).  Meeting it 3 days in a row earns a
+    streak freeze (up to 2); a day without practice uses one automatically.
+    """
+    if not db.exists():
+        typer.echo(f"❌ DB not found: {db}  (run `python cli.py init` first)", err=True)
+        raise typer.Exit(code=1)
+    con = storage.connect(db)
+    try:
+        storage.init_db(con)
+        if new_goal is not None:
+            s = daily_plan.set_settings(con, goal=new_goal)
+            typer.echo(f"✅ Daily goal set to {s.goal}.")
+        g = goals_mod.status(con)
+        st = streak_mod.get_streak(con)
+    finally:
+        con.close()
+    typer.echo(_goal_line(g, st))
+    typer.echo(f"🔥 {streak_mod.message(st)}")
+    if st.goal_run:
+        typer.echo(f"   Goal met {st.goal_run} day{'s' if st.goal_run != 1 else ''} in a row.")
 
 
 @app.command("daily")

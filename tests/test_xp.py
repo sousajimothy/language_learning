@@ -162,7 +162,7 @@ def test_migration_v3_backfills_xp_for_past_answers(tmp_path):
 
     con = storage.connect(path)
     storage.init_db(con)
-    assert storage.schema_version(con) == storage.SCHEMA_VERSION == 3
+    assert storage.schema_version(con) == storage.SCHEMA_VERSION
     assert [r[0] for r in con.execute("SELECT xp FROM attempts ORDER BY id")] == [15, 5, 0, 12]
     # Runs once: a later init_db keeps stored XP as it is.
     con.execute("UPDATE attempts SET xp = 99 WHERE id = 1")

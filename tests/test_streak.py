@@ -99,7 +99,10 @@ def test_as_dict_is_json_ready():
     d = streak.compute(_days(-1, 0), TODAY).as_dict()
     assert d == {"current": 2, "longest": 2, "practiced_today": True,
                  "last_day": TODAY.isoformat(), "fresh_start": False,
-                 "welcome_back": False, "message": "2 days in a row — your longest streak yet!"}
+                 "welcome_back": False, "freezes": 0, "freeze_cap": streak.FREEZE_CAP,
+                 "goal_run": 0, "next_freeze_in": streak.FREEZE_EVERY, "frozen_days": [],
+                 "freeze_earned_today": False,
+                 "message": "2 days in a row — your longest streak yet!"}
 
 
 # ---------------------------------------------------------------------------
