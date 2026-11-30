@@ -40,7 +40,9 @@ def test_image_installs_pinned_requirements_only():
     reqs = [r for r in reqs if r]
     assert reqs and all("==" in r for r in reqs), "pin every requirement for repeatable builds"
     names = {r.split("==")[0].lower() for r in reqs}
-    assert "openai" not in names and "streamlit" not in names
+    assert "streamlit" not in names and "pandas" not in names
+    # The Reader's word lookups (issue #44) call OpenAI from the API.
+    assert {"openai", "python-dotenv"} <= names
 
 
 def test_data_folder_is_gitignored():
@@ -76,12 +78,18 @@ def test_admin_image_is_pinned_and_never_copies_secrets():
     assert "USER 1000:1000" in docker and "HEALTHCHECK" in docker
 
 
-def test_the_key_reaches_only_the_admin_service_at_run_time():
+def test_the_key_reaches_the_containers_only_at_run_time():
+    """The admin app and, for the Reader's word lookups (issue #44), the API
+    read the key from the optional .env at run time; it is never in compose
+    or in an image."""
     text = _compose()
     api, admin = text.split("\n  admin:\n")
-    assert "env_file" not in api
-    assert re.search(r"env_file:\s*\n\s*- path: \.env\s*\n\s*required: false", admin)
+    for service in (api, admin):
+        assert re.search(r"env_file:\s*\n\s*- path: \.env\s*\n\s*required: false", service)
     assert "OPENAI" not in text
+    for name in ("Dockerfile", "Dockerfile.admin"):
+        docker = (ROOT / name).read_text(encoding="utf-8")
+        assert not any(".env" in c for c in re.findall(r"^COPY (.+)$", docker, flags=re.M))
 
 
 def test_api_image_carries_the_word_trees_app():

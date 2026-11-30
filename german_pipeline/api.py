@@ -51,6 +51,14 @@ Endpoints (JSON):
   becomes a review item the first time it is answered, then comes back in
   ``/queue`` like any other item).  The explainer page itself is
   ``GET /app/explainers/{slug}``.
+* ``/reader/*`` — Reader v1 (issue #44, ``german_pipeline.reader``):
+  ``POST /reader/analyse`` (a pasted text split into tokens and sentences,
+  each word marked ``new`` / ``learning`` / ``known`` against the DB; reads
+  only), ``POST /reader/lookup`` (a tapped word's meaning: the stored item,
+  or one cached LLM call for a word not in the DB) and ``POST /reader/save``
+  (adds the word with its sentence as the example, through the Chat Import
+  path; duplicates are reported, not re-added).  Texts are not stored.  The
+  page is ``/app/reader/``.
 * ``GET  /app/``    — the phone web app (PWA, issue #33): static files from
   ``phone_app/`` (app shell, manifest, service worker).  ``/`` redirects
   there.  All learning logic stays in the engine; the app only shows the
@@ -91,8 +99,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from german_pipeline import (daily, drills, explainers, goals, grade, sep_verbs, sessions, srs,
-                             storage, streak, word_tree_progress, xp)
+from german_pipeline import (daily, drills, explainers, goals, grade, reader, sep_verbs, sessions,
+                             srs, storage, streak, word_tree_progress, xp)
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -377,6 +385,73 @@ class AnswerOut(BaseModel):
     goal: AnswerGoal
 
 
+ReaderStatus = Literal["new", "learning", "known"]
+
+
+class ReaderTextIn(BaseModel):
+    text: str = Field(min_length=1, max_length=reader.MAX_TEXT, description="Pasted German text.")
+
+
+class ReaderToken(BaseModel):
+    """One piece of the text; joining every ``text`` gives the text back."""
+    text: str
+    kind: Literal["word", "number", "punct", "space", "break"]
+    sentence: int = Field(description="Index into ``sentences``.")
+    status: Optional[ReaderStatus] = Field(None, description="Words only.")
+    vocab_id: Optional[int] = None
+    common: bool = Field(False, description="A very common word, counted as known (not in the DB).")
+    group: Optional[int] = Field(None, description="Parts of one split separable verb share a group.")
+
+
+class ReaderItem(BaseModel):
+    vocab_id: int
+    de: str
+    en: str
+    status: ReaderStatus
+    box: Optional[int] = None
+    label: str = Field(description="e.g. 'Learning · box 1 · next review in 3 days'.")
+
+
+class ReaderAnalysis(BaseModel):
+    sentences: list[str]
+    tokens: list[ReaderToken]
+    items: list[ReaderItem] = Field(description="The DB items the words were matched to.")
+
+
+class ReaderWordIn(BaseModel):
+    word: str = Field(min_length=1, max_length=reader.MAX_WORD, description="The word as it appears in the text.")
+    sentence: str = Field("", max_length=reader.MAX_SENTENCE, description="Its sentence (context and example).")
+
+
+class ReaderLookupOut(BaseModel):
+    word: str
+    lemma: str
+    de: str = Field(description="Dictionary form, with the article for nouns.")
+    en: str
+    status: ReaderStatus
+    source: Literal["db", "ai"] = Field(description="'db': stored item, no LLM call; 'ai': LLM lookup.")
+    in_db: bool
+    vocab_id: Optional[int] = None
+    word_type: str = ""
+    plural: Optional[str] = None
+    notes: str = ""
+    af: str = ""
+    form: str = Field("", description="How the word in the text differs from the lemma, e.g. 'dative plural'.")
+    sentence_en: str = ""
+    label: str = ""
+    common: bool = False
+
+
+class ReaderSaveOut(BaseModel):
+    added: bool
+    duplicate: bool = Field(description="Already in the DB: nothing was written.")
+    vocab_id: int
+    de: str
+    en: str
+    status: ReaderStatus
+    label: str
+
+
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
@@ -600,6 +675,42 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         ``dry_run`` shows what would change without writing."""
         report = word_tree_progress.import_progress(con, body.progress, dry_run=body.dry_run)
         return TreeImportOut(**report.as_dict())
+
+    # ── Reader (issue #44) ────────────────────────────────────────────────
+    def _lookup_failed(exc: reader.LookupFailed) -> HTTPException:
+        return HTTPException(503 if exc.kind == "config" else 502, str(exc))
+
+    @app.post("/reader/analyse", response_model=ReaderAnalysis, response_model_exclude_defaults=True)
+    def reader_analyse(body: ReaderTextIn, con: sqlite3.Connection = Depends(get_con)) -> ReaderAnalysis:
+        """Split a text into words and mark each against the DB.  Reads only;
+        the text is not stored."""
+        a = reader.analyse(con, body.text)
+        return ReaderAnalysis(
+            sentences=a.sentences,
+            tokens=[ReaderToken(text=t.text, kind=t.kind, sentence=t.sentence, status=t.status,
+                                vocab_id=t.vocab_id, common=t.common, group=t.group) for t in a.tokens],
+            items=[ReaderItem(**it) for it in a.items.values()],
+        )
+
+    @app.post("/reader/lookup", response_model=ReaderLookupOut)
+    def reader_lookup(body: ReaderWordIn, con: sqlite3.Connection = Depends(get_con)) -> ReaderLookupOut:
+        """A tapped word's meaning: the stored item when the word is in the DB,
+        otherwise one LLM call (cached per word and sentence)."""
+        try:
+            found = reader.lookup(con, body.word, body.sentence)
+        except reader.LookupFailed as exc:
+            raise _lookup_failed(exc)
+        return ReaderLookupOut(**found.as_dict())
+
+    @app.post("/reader/save", response_model=ReaderSaveOut)
+    def reader_save(body: ReaderWordIn, con: sqlite3.Connection = Depends(get_con)) -> ReaderSaveOut:
+        """Save a tapped word with its sentence as the example (a new item in
+        the daily plan).  A word already in the DB is reported, not re-added."""
+        try:
+            saved = reader.save(con, body.word, body.sentence)
+        except reader.LookupFailed as exc:
+            raise _lookup_failed(exc)
+        return ReaderSaveOut(**saved.as_dict())
 
     # The explainer pages (issue #42) live with their exercises in
     # german_pipeline/explainers/ (the Streamlit page embeds the same files).

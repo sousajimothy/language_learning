@@ -5,15 +5,18 @@
  * calls (/queue, /answers) are never cached; answers must reach the DB.
  * Bump VERSION when the list of shell files changes.
  *
+ * The Reader (issue #44) is /app/reader/; its /reader/* API calls are POSTs
+ * and never cached.
  * The word trees (issue #36) live under /app/trees/ and are cached the same
  * way as they are opened.  Files are revalidated with the server on every
  * load (cache: 'no-cache'), so the browser's HTTP cache can't keep serving
  * an old app.js after a deploy.
  */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = `phone-shell-${VERSION}`;
 const SHELL = [
   './', 'index.html', 'app.js', 'styles.css', 'manifest.json',
+  'reader/', 'reader/reader.js', 'reader/reader.css',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'icons/apple-touch-icon.png',
 ];
