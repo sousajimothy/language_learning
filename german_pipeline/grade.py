@@ -44,6 +44,8 @@ Error tags
 ``"typo"``       Correct with a small typo (show the right spelling).
 ``"umlaut"``     Umlaut/ß issue: correct when written as ae/oe/ue/ss,
                  otherwise a mistake.
+``"word_order"`` / ``"prefix"`` / ``"prefix_missing"`` / ``"verb_form"``
+                 ``sep_verb`` drills only (:mod:`german_pipeline.sep_verbs`).
 
 :func:`feedback_note` turns the tags into one short line for any UI.
 """
@@ -186,6 +188,12 @@ def grade(
         result); ``None`` for strict-mode comparisons or exact matches
         (no ratio needed).
     """
+    # ── Separable / inseparable verbs (issue #38): own rules ──────────────
+    if drill_type == "sep_verb":
+        from german_pipeline import sep_verbs
+        ok, tags = sep_verbs.grade_answer(gold_answer, user_answer)
+        return ok, tags, None
+
     norm_gold = _normalize(gold_answer)
     norm_user = _normalize(user_answer)
 
@@ -234,6 +242,10 @@ def feedback_note(is_correct: bool, error_tags: str, expected: str) -> str | Non
     so every UI words typo and umlaut feedback the same way.
     """
     tags = set((error_tags or "").split())
+    from german_pipeline import sep_verbs   # sep_verbs imports this module
+    sep_note = sep_verbs.feedback_note(is_correct, error_tags, expected)
+    if sep_note:
+        return sep_note
     if "typo" in tags and is_correct:
         return f"Accepted with a small typo. Spelling: {expected}"
     if "umlaut" in tags:

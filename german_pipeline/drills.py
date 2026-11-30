@@ -36,6 +36,14 @@ Drill types
     (``item["examples"]``, each with a ``cloze`` target, see #39); with no
     usable example, no cloze is generated for that item.
 
+``"sep_verb"``
+    Typed gap-fill for separable and inseparable verbs (issue #38,
+    :mod:`german_pipeline.sep_verbs`): the sentence with a gap for the
+    conjugated verb and one at the end of the clause; the answer is
+    ``"stehe … auf"`` or ``"verstehe"``.  When an item qualifies it takes the
+    place of its ``cloze`` drill (built from the same sentence), so the
+    eligible list keeps its length and seeded draws stay as they were.
+
 ``"mcq_en_to_de"``
     Prompt: "Which German matches: {en}?" with four labelled options (A–D).
     Answer: user selects A/B/C/D (or 1/2/3/4); graded in cli.py.
@@ -64,6 +72,8 @@ from __future__ import annotations
 
 import random
 import re
+
+from german_pipeline import sep_verbs
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -497,12 +507,15 @@ def pick_drill(item: dict) -> tuple[str, str, str]:
 
     # Pre-compute cloze once (may be None if item is ineligible)
     cloze_data: tuple[str, str] | None = _make_cloze(item)
+    sep_data: tuple[str, str] | None = sep_verbs.make_drill(item)
 
     # Build the pool of eligible drill types
     eligible: list[str] = ["en_to_de"]
     if _is_noun(item) and _extract_article_and_noun(de_mit) is not None:
         eligible.append("article")
-    if cloze_data is not None:
+    if sep_data is not None:
+        eligible.append("sep_verb")          # replaces cloze (issue #38)
+    elif cloze_data is not None:
         eligible.append("cloze")
 
     drill_type = random.choice(eligible)
@@ -515,6 +528,9 @@ def pick_drill(item: dict) -> tuple[str, str, str]:
         article, noun = _extract_article_and_noun(de_mit)  # type: ignore[misc]
         return "article", f"Article? ___ {noun}", article
 
+    if drill_type == "sep_verb":
+        return "sep_verb", sep_data[0], sep_data[1]  # type: ignore[index]
+
     # ── cloze drill ────────────────────────────────────────────────────────
     cloze_prompt, gold_answer = cloze_data  # type: ignore[misc]
     return "cloze", cloze_prompt, gold_answer
@@ -526,12 +542,13 @@ MODE_ALLOWED_TYPES: dict[str, set[str] | None] = {
     "mixed":     None,
     "translate": {"en_to_de"},
     "articles":  {"article", "mcq_article"},
-    "cloze":     {"cloze"},
+    "cloze":     {"cloze", "sep_verb"},
     "mcq":       {"mcq_en_to_de", "mcq_article"},
 }
 
 #: Every drill type :func:`pick_drill_with_pool` can return.
-DRILL_TYPES: tuple[str, ...] = ("en_to_de", "article", "cloze", "mcq_en_to_de", "mcq_article")
+DRILL_TYPES: tuple[str, ...] = ("en_to_de", "article", "cloze", "sep_verb",
+                                "mcq_en_to_de", "mcq_article")
 
 
 def gold_answer(item: dict, drill_type: str) -> str | None:
@@ -557,6 +574,9 @@ def gold_answer(item: dict, drill_type: str) -> str | None:
         return parsed[0] if parsed else None
     if drill_type == "cloze":
         made = _make_cloze(item)
+        return made[1] if made else None
+    if drill_type == "sep_verb":
+        made = sep_verbs.make_drill(item)
         return made[1] if made else None
     raise ValueError(f"unknown drill type {drill_type!r}")
 
@@ -622,6 +642,7 @@ def pick_drill_with_pool(
     # we only compute what the mode actually needs, avoiding wasted rng
     # consumption for drill types that will never be used.
     cloze_data:   tuple | None = _make_cloze(item)
+    sep_data:     tuple | None = sep_verbs.make_drill(item)   # no rng used
     mcq_en_data:  tuple | None = None
     mcq_art_data: tuple | None = None
 
@@ -641,7 +662,11 @@ def pick_drill_with_pool(
     if _is_noun(item) and _extract_article_and_noun(de_mit) is not None:
         if allowed_types is None or "article" in allowed_types:
             eligible.append("article")
-    if cloze_data is not None:
+    # A separable-verb drill replaces the cloze drill built from the same
+    # sentence (issue #38): one slot either way, so the draw is unchanged.
+    if sep_data is not None and (allowed_types is None or "sep_verb" in allowed_types):
+        eligible.append("sep_verb")
+    elif cloze_data is not None:
         if allowed_types is None or "cloze" in allowed_types:
             eligible.append("cloze")
     if mcq_en_data is not None:
@@ -665,6 +690,10 @@ def pick_drill_with_pool(
     if drill_type == "cloze":
         cloze_prompt, gold = cloze_data  # type: ignore[misc]
         return "cloze", cloze_prompt, gold, None, None
+
+    if drill_type == "sep_verb":
+        sep_prompt, gold = sep_data  # type: ignore[misc]
+        return "sep_verb", sep_prompt, gold, None, None
 
     if drill_type == "mcq_en_to_de":
         mcq_prompt, choices, correct_idx = mcq_en_data  # type: ignore[misc]

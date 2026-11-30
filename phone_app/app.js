@@ -11,9 +11,12 @@
   const app = document.getElementById('app');
   const EXTRA_N = 10;
   const DRILL_LABEL = {
-    en_to_de: 'Translate', article: 'Article', cloze: 'Fill the gap',
+    en_to_de: 'Translate', article: 'Article', cloze: 'Fill the gap', sep_verb: 'Verb',
     mcq_en_to_de: 'Choose', mcq_article: 'Article',
   };
+  // Separable-verb drill (issue #38); same text as sep_verbs.INSTRUCTION.
+  const SEP_VERB_HELP = 'Type the verb. If it splits, its prefix goes in the last gap; '
+    + 'if not, leave that gap empty.';
   const UMLAUT_KEYS = ['ä', 'ö', 'ü', 'ß'];
 
   const S = { items: [], i: 0, results: [], extra: false, busy: false, shownAt: 0, goal: null };
@@ -253,6 +256,7 @@
       h('div', { class: 'tags' }, tags),
       h('p', { class: 'prompt', lang: it.drill_type === 'en_to_de' || it.drill_type === 'mcq_en_to_de' ? 'en' : 'de' }, nodes),
       hint ? h('p', { class: 'hint' }, hint) : null,
+      it.drill_type === 'sep_verb' ? h('p', { class: 'hint' }, SEP_VERB_HELP) : null,
     );
 
     let focusEl;
@@ -265,7 +269,8 @@
       const input = h('input', {
         class: 'answer', type: 'text', name: 'answer', lang: 'de', autocomplete: 'off',
         autocapitalize: 'off', autocorrect: 'off', spellcheck: false, enterkeyhint: 'done',
-        'aria-label': 'Your answer', placeholder: 'Type the German…',
+        'aria-label': 'Your answer',
+        placeholder: it.drill_type === 'sep_verb' ? 'Type the verb…' : 'Type the German…',
       });
       const keys = UMLAUT_KEYS.map((ch) => h('button', {
         class: 'key', type: 'button', tabindex: '-1', 'aria-label': `Insert ${ch}`,

@@ -165,7 +165,8 @@ def test_queue_after_a_long_break_is_capped_and_gentle(tmp_path):
 
 def test_queue_filters(client):
     q = client.get("/queue", params={"source": "word_trees", "mode": "cloze"}).json()
-    assert [(it["vocab_id"], it["drill_type"]) for it in q["items"]] == [(20, "cloze")]
+    # aufstehen's split sentence gets the separable-verb drill in place of cloze (#38).
+    assert [(it["vocab_id"], it["drill_type"]) for it in q["items"]] == [(20, "sep_verb")]
     assert q["items"][0]["prompt"].startswith("Am Wochenende ____ ich erst um zehn Uhr ____.")
     q = client.get("/queue", params={"source_prefix": "pipeline:", "mode": "articles", "n": 3}).json()
     assert q["plan"]["new_left"] == 9 - 1                       # item 20 is word_trees
@@ -335,10 +336,11 @@ def test_gold_answer_matches_pick_drill_with_pool(db):
     finally:
         con.close()
     seen = set()
+    no_sep = set(drills.DRILL_TYPES) - {"sep_verb"}   # cloze is offered where sep_verb isn't
     for seed in range(200):
         rng = random.Random(seed)
         for item in items:
-            res = drills.pick_drill_with_pool(item, items, rng)
+            res = drills.pick_drill_with_pool(item, items, rng, None if seed % 2 else no_sep)
             if res is None:
                 continue
             drill_type, _prompt, gold, _choices, _idx = res

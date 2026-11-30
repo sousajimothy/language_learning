@@ -15,6 +15,8 @@ Endpoints (JSON):
   warm-up first after a break, then new items mixed in among the reviews
   (issue #63).  ``box: null`` marks a new item (never answered).  When today's
   plan is done, ``plan.done_for_today`` is true and ``items`` is empty;
+  verbs with a usable sentence get the separable-verb drill ``sep_verb``
+  (issue #38) in place of ``cloze``;
   ``extra=true`` gives optional "keep going" items (ready and weak items,
   ``storage.select_practice_items``).  Answers are not included.
   ``streak`` is the daily practice streak (issue #11, ``streak.get_streak``)
@@ -81,8 +83,8 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from german_pipeline import (daily, drills, goals, grade, sessions, srs, storage, streak,
-                             word_tree_progress, xp)
+from german_pipeline import (daily, drills, goals, grade, sep_verbs, sessions, srs, storage,
+                             streak, word_tree_progress, xp)
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -100,7 +102,7 @@ mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 Mode = Literal["mixed", "translate", "articles", "cloze", "mcq"]
-DrillType = Literal["en_to_de", "article", "cloze", "mcq_en_to_de", "mcq_article"]
+DrillType = Literal["en_to_de", "article", "cloze", "sep_verb", "mcq_en_to_de", "mcq_article"]
 _MCQ = {"mcq_en_to_de", "mcq_article"}
 
 
@@ -195,7 +197,7 @@ class XpInfo(BaseModel):
 class AnswerXp(BaseModel):
     """XP for one answer (issue #12): never negative, 0 for a wrong answer."""
     earned: int
-    bonus: bool = Field(description="The drill type has a difficulty bonus (cloze, article).")
+    bonus: bool = Field(description="The drill type has a difficulty bonus (cloze, sep_verb, article).")
     total: int
     level: int
     level_up: Optional[int] = Field(None, description="The new level when this answer reached one.")
@@ -312,8 +314,11 @@ class AnswerOut(BaseModel):
     drill_type: DrillType
     correct: bool
     expected: str
-    error_tags: str = Field(description="'' or e.g. 'typo', 'umlaut', 'near_miss', 'article', 'mcq'.")
-    note: Optional[str] = Field(None, description="One line on a typo or umlaut/ß slip (grade.feedback_note).")
+    error_tags: str = Field(description="'' or e.g. 'typo', 'umlaut', 'near_miss', 'article', 'mcq'; "
+                                        "for sep_verb also 'word_order', 'prefix', 'prefix_missing', "
+                                        "'verb_form'.")
+    note: Optional[str] = Field(None, description="One line on a typo, an umlaut/ß slip or, for sep_verb, "
+                                                  "the verb position rule (grade.feedback_note).")
     similarity: Optional[float] = None
     example: Optional[Example] = Field(None, description="Example sentence for the item, if any.")
     review: ReviewInfo
@@ -558,8 +563,13 @@ def _load_item(con: sqlite3.Connection, vocab_id: int) -> Optional[dict]:
 
 
 def _example(con: sqlite3.Connection, item: dict, drill_type: str) -> Optional[Example]:
-    """A stored example sentence, else the item itself when it is a sentence
-    a cloze drill was built from."""
+    """The sentence a separable-verb drill was built from, else a stored
+    example sentence, else the item itself when it is a sentence a cloze
+    drill was built from."""
+    if drill_type == "sep_verb":
+        f = sep_verbs.frame(item)
+        if f:
+            return Example(de=f.sentence, en=f.en_sentence)
     ex = storage.fetch_example(con, item["id"])
     if ex:
         return Example(**ex)
