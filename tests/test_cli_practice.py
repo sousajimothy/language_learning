@@ -223,3 +223,38 @@ def test_stats_and_report_include_the_day_streak(db):
         r = CliRunner().invoke(app, [cmd, "--db", str(db), "--source-prefix", "pipeline:"])
         assert r.exit_code == 0, r.output
         assert "Day streak     : 1 day" in r.output
+
+
+# ---------------------------------------------------------------------------
+# XP and levels (issue #12)
+# ---------------------------------------------------------------------------
+
+def test_session_summary_shows_xp_even_when_every_answer_is_wrong(db):
+    out = _run(db, "--n", "2")          # blank answers: wrong, 0 XP
+    assert "XP earned      : +0\n" in out
+    assert "Total XP       : 0  →  Level 1 🏅" in out
+    assert "XP to next lvl : 500" in out
+    assert "Level up" not in out
+
+
+def test_correct_answers_earn_xp_and_a_level_up(db):
+    con = storage.connect(db)
+    con.execute("INSERT INTO attempts (vocab_id, drill_type, prompt, user_answer, is_correct, ts, xp) "
+                "VALUES (1, 'en_to_de', 'dog', 'Hund', 1, '2026-01-01T12:00:00+00:00', 495)")
+    con.commit()
+    item = daily.plan_items(con, daily.today_plan(con))[0]
+    con.close()
+    # --mode translate: the first planned item is an en_to_de drill; answer it right.
+    r = CliRunner().invoke(app, ["practice", "--db", str(db), "--n", "1", "--mode", "translate"],
+                           input=f"{item['de_mit_artikel'] or item['de']}\n")
+    assert r.exit_code == 0, r.output
+    assert "XP earned      : +10\n" in r.output
+    assert "Total XP       : 505  →  Level 2 🏅" in r.output
+    assert "🎉 Level up!  You reached Level 2." in r.output
+
+
+def test_stats_include_total_xp_and_level(db):
+    _run(db, "--n", "1")
+    r = CliRunner().invoke(app, ["stats", "--db", str(db), "--source-prefix", "pipeline:"])
+    assert r.exit_code == 0, r.output
+    assert "Total XP       : 0  (Level 1, 500 to Level 2)" in r.output

@@ -440,3 +440,43 @@ def test_service_worker_and_shell_files_are_served(client):
         assert client.get("/app/" + path.lstrip("./")).status_code == 200, path
     assert client.get("/app/app.js").status_code == 200
     assert client.get("/app/styles.css").headers["content-type"].startswith("text/css")
+
+
+# ---------------------------------------------------------------------------
+# XP and levels (issue #12)
+# ---------------------------------------------------------------------------
+
+def test_queue_has_xp_and_level(client):
+    assert client.get("/queue").json()["xp"] == {
+        "total": 0, "today": 0, "level": 1, "level_start": 0, "next_level_at": 500, "to_next": 500}
+
+
+def test_answers_earn_xp_and_the_total_persists(client, db):
+    right = client.post("/answers", json={"vocab_id": 3, "drill_type": "en_to_de",
+                                          "prompt": "Translate to German: house", "answer": "das Haus"})
+    assert right.json()["xp"] == {"earned": 10, "bonus": False, "total": 10, "level": 1, "level_up": None}
+    art = client.post("/answers", json={"vocab_id": 1, "drill_type": "article",
+                                        "prompt": "Article: Hund", "answer": "der"}).json()
+    assert art["correct"] is True and art["xp"]["earned"] == 12 and art["xp"]["bonus"] is True
+    wrong = client.post("/answers", json={"vocab_id": 2, "drill_type": "en_to_de",
+                                          "prompt": "Translate to German: cat", "answer": "Hund"}).json()
+    assert wrong["xp"]["earned"] == 0 and wrong["xp"]["total"] == 22
+    assert _rows(db, "SELECT xp FROM attempts ORDER BY id") == [(10,), (12,), (0,)]
+    # A new app instance (another session) sees the same total.
+    with TestClient(api.create_app(db)) as c2:
+        q = c2.get("/queue").json()["xp"]
+    assert (q["total"], q["today"], q["to_next"]) == (22, 22, 478)
+
+
+def test_answer_reports_a_level_up(client, db):
+    con = storage.connect(db)
+    con.execute("INSERT INTO attempts (vocab_id, drill_type, prompt, user_answer, is_correct, ts, xp) "
+                "VALUES (1, 'en_to_de', 'dog', 'Hund', 1, '2026-01-01T12:00:00+00:00', 495)")
+    con.commit()
+    con.close()
+    out = client.post("/answers", json={"vocab_id": 3, "drill_type": "en_to_de",
+                                        "prompt": "Translate to German: house", "answer": "das Haus"}).json()
+    assert out["xp"] == {"earned": 10, "bonus": False, "total": 505, "level": 2, "level_up": 2}
+    nxt = client.post("/answers", json={"vocab_id": 3, "drill_type": "en_to_de",
+                                        "prompt": "Translate to German: house", "answer": "das Haus"}).json()
+    assert nxt["xp"]["level_up"] is None

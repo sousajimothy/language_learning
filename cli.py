@@ -61,6 +61,7 @@ from german_pipeline import grade as grade_module
 from german_pipeline import ingest_export
 from german_pipeline import storage
 from german_pipeline import streak as streak_mod
+from german_pipeline import xp as xp_mod
 
 app = typer.Typer(
     name="german-pipeline",
@@ -375,9 +376,24 @@ def _streak_value(st: "streak_mod.Streak") -> str:
     return value
 
 
+def _fmt_xp(n: int) -> str:
+    """1840 -> '1 840' (grouped like the examples in issue #12)."""
+    return f"{n:,}".replace(",", " ")
+
+
+def _has_xp(con) -> bool:
+    """``attempts.xp`` exists (``stats``/``report`` don't migrate the DB)."""
+    return any(r[1] == "xp" for r in con.execute("PRAGMA table_info(attempts)"))
+
+
+def _xp_progress(con) -> "Optional[xp_mod.Progress]":
+    return xp_mod.Progress(total=xp_mod.total_xp(con)) if _has_xp(con) else None
+
+
 def _print_stats_block(
     s: dict, days: int, header: str = "📊 Practice stats",
     day_streak: "Optional[streak_mod.Streak]" = None,
+    progress: "Optional[xp_mod.Progress]" = None,
 ) -> None:
     """Render the summary metrics block shared by stats and report."""
     att = s["attempts_count"]
@@ -400,6 +416,9 @@ def _print_stats_block(
         f"   Avg latency    : {avg_lat_str}\n"
         f"   Last attempt   : {_fmt_ts(s['last_seen'])}\n"
         + (f"   Day streak     : {_streak_value(day_streak)}\n" if day_streak else "")
+        + (f"   Total XP       : {_fmt_xp(progress.total)}  (Level {progress.level}, "
+           f"{_fmt_xp(progress.to_next)} to Level {progress.level + 1})\n"
+           if progress else "")
     )
 
 
@@ -1406,6 +1425,8 @@ class _SessionResult:
     n_correct: int = 0
     best_streak: int = 0
     correct_latencies: list = dataclasses.field(default_factory=list)
+    xp_earned: int = 0          # issue #12
+    xp_bonus: bool = False      # a cloze / article bonus was part of it
 
 
 def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
@@ -1526,6 +1547,9 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
             error_tags=error_tags,
             latency_ms=latency_ms,
         )
+        earned = xp_mod.attempt_xp(drill_type, is_correct, error_tags)
+        res.xp_earned += earned
+        res.xp_bonus = res.xp_bonus or (earned > 0 and xp_mod.has_bonus(drill_type))
 
     return res
 
@@ -1540,9 +1564,25 @@ def _print_session_summary(con, res: _SessionResult) -> None:
         f"   Total attempts : {total_attempts} (all sessions)\n"
         f"   Best streak    : {res.best_streak}  🔥\n"
         f"{_avg_response_line(res.correct_latencies)}"
+        f"{_xp_lines(con, res)}"
     )
     if res.answered:
         typer.echo(f"🔥 {streak_mod.message(streak_mod.get_streak(con))}\n")
+    total = xp_mod.total_xp(con)
+    new_level = xp_mod.level_up(total - res.xp_earned, total)
+    if new_level:
+        typer.echo(f"🎉 Level up!  You reached Level {new_level}.\n")
+
+
+def _xp_lines(con, res: _SessionResult) -> str:
+    """XP block of the session summary (issue #12)."""
+    p = xp_mod.Progress(total=xp_mod.total_xp(con))
+    bonus = "  (cloze/article bonus included)" if res.xp_bonus else ""
+    return (
+        f"   XP earned      : +{_fmt_xp(res.xp_earned)}{bonus}\n"
+        f"   Total XP       : {_fmt_xp(p.total)}  →  Level {p.level} 🏅\n"
+        f"   XP to next lvl : {_fmt_xp(p.to_next)}\n"
+    )
 
 
 @app.command("stats")
@@ -1598,10 +1638,11 @@ def stats(
             default_pipeline_only=pipeline_only,
         )
         day_streak = streak_mod.get_streak(con)
+        progress = _xp_progress(con)
     finally:
         con.close()
 
-    _print_stats_block(s, days, day_streak=day_streak)
+    _print_stats_block(s, days, day_streak=day_streak, progress=progress)
 
 
 @app.command("report")
@@ -1666,10 +1707,12 @@ def report(
         )
         most_missed = storage.query_most_missed_alltime(con)
         day_streak = streak_mod.get_streak(con)
+        progress = _xp_progress(con)
     finally:
         con.close()
 
-    _print_stats_block(s, days, header="📋 Practice report", day_streak=day_streak)
+    _print_stats_block(s, days, header="📋 Practice report", day_streak=day_streak,
+                       progress=progress)
     _print_worst_items(worst, days, n)
     _print_most_missed(most_missed)
 
