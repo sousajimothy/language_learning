@@ -168,6 +168,43 @@ def test_verb_forms_regular_strong_and_prefixed():
     assert {"anfängt", "anfing", "angefangen"} <= an.forms and {"fängt", "fing"} <= an.finite
 
 
+def test_strong_verb_table_is_clean():
+    names = [line.split()[0] for line in reader.STRONG_VERBS_TABLE.strip().splitlines()]
+    assert len(names) == len(set(names)), "a verb is listed twice"
+    assert all(len(line.split()) == 4 for line in reader.STRONG_VERBS_TABLE.strip().splitlines())
+    assert reader.ALSO_WEAK <= set(reader.STRONG_VERBS)
+    assert reader._OWN_PREFIX <= set(reader.STRONG_VERBS)
+
+
+@pytest.mark.parametrize("inf, forms", [
+    ("blasen", {"bläst", "blies", "geblasen"}),
+    ("aufblasen", {"aufgeblasen", "aufblies"}),
+    ("verbergen", {"verbirgt", "verbarg", "verborgen"}),
+    ("verschwinden", {"verschwand", "verschwunden"}),
+    ("beschließen", {"beschloss", "beschlossen"}),
+    ("schmelzen", {"schmilzt", "schmolz", "geschmolzen"}),
+    ("schwören", {"schwor", "geschworen"}),
+    ("gebären", {"gebar", "geboren"}),
+    ("verderben", {"verdirbt", "verdarb", "verdorben"}),
+])
+def test_more_strong_verbs(inf, forms):
+    vf = reader.verb_forms(inf)
+    assert forms <= (vf.forms | vf.finite)
+
+
+def test_verbs_with_strong_and_weak_forms_match_both():
+    schaffen = reader.verb_forms("schaffen").forms
+    assert {"schuf", "geschaffen", "schaffte", "geschafft"} <= schaffen
+    erschrecken = reader.verb_forms("erschrecken").forms
+    assert {"erschrak", "erschrocken", "erschreckte", "erschreckt"} <= erschrecken
+    assert "geerschreckt" not in erschrecken
+    assert {"angeschafft", "angeschaffte"} <= reader.verb_forms("anschaffen").forms
+    assert {"gewogen", "gewiegt"} <= reader.verb_forms("wiegen").forms
+    lex = _lex((30, "schaffen", "schaffen", "to manage", "Verb", "verb", None, "pipeline:t"))
+    marks = dict((w, v) for w, _s, v in _marks("Wir haben es geschafft. Gott schuf die Welt.", lex))
+    assert marks["geschafft"] == 30 and marks["schuf"] == 30
+
+
 def test_noun_and_adjective_forms():
     assert {"hund", "hunde", "hunden", "hundes"} <= reader.noun_forms("Hund", "die Hunde")
     assert {"lehrerin", "lehrerinnen"} <= reader.noun_forms("Lehrerin")
