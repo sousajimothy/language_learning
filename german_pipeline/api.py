@@ -34,6 +34,13 @@ Endpoints (JSON):
   since the previous session with at least 3 answers (issue #17,
   ``sessions.delta``).  The client sends the same ``session_id`` with each
   answer of a session.
+* ``/word-trees/*`` — the Wortbäume app inside the phone app (issue #36,
+  ``german_pipeline.word_tree_progress``): ``GET /word-trees/progress``
+  (every word-tree verb's box and due day in the app's format),
+  ``POST /word-trees/answers`` (a quiz/review answer, saved like any other
+  answer), ``POST /word-trees/intro``, ``POST /word-trees/status`` and
+  ``POST /word-trees/import`` (one-time merge of browser progress, with
+  ``dry_run``).  The app itself is served at ``/app/trees/``.
 * ``GET  /app/``    — the phone web app (PWA, issue #33): static files from
   ``phone_app/`` (app shell, manifest, service worker).  ``/`` redirects
   there.  All learning logic stays in the engine; the app only shows the
@@ -74,7 +81,8 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from german_pipeline import daily, drills, goals, grade, sessions, srs, storage, streak, xp
+from german_pipeline import (daily, drills, goals, grade, sessions, srs, storage, streak,
+                             word_tree_progress, xp)
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -83,6 +91,8 @@ COMMIT_ENV = "APP_COMMIT"
 
 #: The phone web app (issue #33), served at ``/app/``.
 PHONE_APP_DIR = Path(__file__).resolve().parents[1] / "phone_app"
+#: The Wortbäume app (issue #36), served at ``/app/trees/``.
+WORD_TREES_APP_DIR = Path(__file__).resolve().parents[1] / "word_trees"
 
 # Static file types come from the OS on Windows (registry), where ``.js`` can
 # be ``text/plain``; browsers refuse to register a service worker served so.
@@ -213,6 +223,68 @@ class AnswerIn(BaseModel):
         None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
         description="Practice session this answer belongs to (issue #17); the client makes "
                     "one id per session. Answers without one are not compared.")
+
+
+TreeKind = Literal["de-en", "en-de", "cloze"]
+_WORD = Field(min_length=1, max_length=80, description="The word-tree verb, e.g. 'aufstehen'.")
+
+
+class TreeEntry(BaseModel):
+    """One verb's progress in the Wortbäume app's format (local day numbers)."""
+    box: int
+    due: int
+    intro: Optional[int] = None
+    seen: int = 0
+    lapses: int = 0
+    last: Optional[int] = None
+
+
+class TreeProgress(BaseModel):
+    today: int = Field(description="Today's local day number (days since 1970-01-01).")
+    progress: dict[str, TreeEntry]
+
+
+class TreeWordIn(BaseModel):
+    word: str = _WORD
+
+
+class TreeAnswerIn(TreeWordIn):
+    kind: TreeKind
+    correct: bool
+    prompt: str = Field(min_length=1, max_length=500)
+    answer: str = Field("", max_length=300, description="The chosen option.")
+    latency_ms: Optional[int] = Field(None, ge=0)
+    session_id: Optional[str] = Field(None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class TreeStatusIn(TreeWordIn):
+    status: Literal["known", "learning", "new"]
+
+
+class TreeStateOut(BaseModel):
+    word: str
+    state: Optional[TreeEntry] = Field(None, description="null when the verb is back to new.")
+
+
+class TreeAnswerOut(TreeStateOut):
+    xp: int = Field(description="XP this answer earned.")
+
+
+class TreeImportIn(BaseModel):
+    progress: dict[str, dict] = Field(description="{word: {box, due, intro, seen, lapses, last}} "
+                                                  "as saved in the browser.")
+    dry_run: bool = False
+
+
+class TreeImportOut(BaseModel):
+    added: int
+    updated: int
+    kept: int
+    unknown: list[str]
+    invalid: list[str]
+    added_words: list[str]
+    updated_words: list[str]
+    dry_run: bool
 
 
 class SessionOut(BaseModel):
@@ -419,11 +491,58 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                               correct=stats.correct, accuracy=stats.pct, comparable=False)
         return SessionOut(comparable=True, **d.as_dict())
 
+    # ── Word trees in the phone app (issue #36) ───────────────────────────
+    def _tree_verb(con: sqlite3.Connection, word: str) -> int:
+        vid = word_tree_progress.vocab_id(con, word)
+        if vid is None:
+            raise HTTPException(404, f"'{word}' is not a word-tree verb in the database.")
+        return vid
+
+    @app.get("/word-trees/progress", response_model=TreeProgress)
+    def tree_progress(con: sqlite3.Connection = Depends(get_con)) -> TreeProgress:
+        """Every word-tree verb's box and due day, in the app's format."""
+        return TreeProgress(today=word_tree_progress.day_number(srs.today()),
+                            progress=word_tree_progress.progress(con))
+
+    @app.post("/word-trees/answers", response_model=TreeAnswerOut)
+    def tree_answer(body: TreeAnswerIn, con: sqlite3.Connection = Depends(get_con)) -> TreeAnswerOut:
+        """Save a word-tree quiz/review answer (graded in the app: multiple choice)."""
+        vid = _tree_verb(con, body.word)
+        state = word_tree_progress.record(
+            con, vid, kind=body.kind, correct=body.correct, prompt=body.prompt,
+            answer=body.answer, latency_ms=body.latency_ms, session_id=body.session_id)
+        earned = xp.attempt_xp(word_tree_progress.DRILL_TYPES[body.kind], body.correct, "")
+        return TreeAnswerOut(word=body.word, state=word_tree_progress.to_browser(state), xp=earned)
+
+    @app.post("/word-trees/intro", response_model=TreeStateOut)
+    def tree_intro(body: TreeWordIn, con: sqlite3.Connection = Depends(get_con)) -> TreeStateOut:
+        """A new verb's intro card was shown: it starts in box 0, due today."""
+        state = word_tree_progress.introduce(con, _tree_verb(con, body.word))
+        return TreeStateOut(word=body.word, state=word_tree_progress.to_browser(state))
+
+    @app.post("/word-trees/status", response_model=TreeStateOut)
+    def tree_status(body: TreeStatusIn, con: sqlite3.Connection = Depends(get_con)) -> TreeStateOut:
+        """'I know this' (box 3+), 'Still learning' (box 0) or back to new."""
+        state = word_tree_progress.set_status(con, _tree_verb(con, body.word), body.status)
+        return TreeStateOut(word=body.word,
+                            state=word_tree_progress.to_browser(state) if state else None)
+
+    @app.post("/word-trees/import", response_model=TreeImportOut)
+    def tree_import(body: TreeImportIn, con: sqlite3.Connection = Depends(get_con)) -> TreeImportOut:
+        """Merge progress saved in a browser once (the more recent review wins).
+        ``dry_run`` shows what would change without writing."""
+        report = word_tree_progress.import_progress(con, body.progress, dry_run=body.dry_run)
+        return TreeImportOut(**report.as_dict())
+
     if PHONE_APP_DIR.is_dir():
         @app.get("/", include_in_schema=False)
         def root() -> RedirectResponse:
             return RedirectResponse("/app/")
 
+        # The Wortbäume app inside the phone app (#36); mounted before /app.
+        if WORD_TREES_APP_DIR.is_dir():
+            app.mount("/app/trees", StaticFiles(directory=WORD_TREES_APP_DIR, html=True),
+                      name="word_trees")
         app.mount("/app", StaticFiles(directory=PHONE_APP_DIR, html=True), name="phone_app")
 
     return app

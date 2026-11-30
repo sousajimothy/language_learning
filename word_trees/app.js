@@ -29,8 +29,16 @@
   };
   const prefs = Object.assign({ hide: false, level: 'all', bonus: true, theme: null, quizMode: 'mix', newPerDay: 10 }, store.get('prefs', {}));
   const savePrefs = () => store.set('prefs', prefs);
-  let progress = store.get('progress', {});
-  const saveProgress = () => store.set('progress', progress);
+
+  // ───────────── Where progress lives (issue #36) ─────────────
+  // Inside the phone app (served by the practice API at /app/trees/) progress is the
+  // shared review schedule in the database: it is loaded from GET /word-trees/progress
+  // and every answer, intro and status change is sent to the API. Opened on its own
+  // (file:// or a static server) the app keeps using this browser's localStorage.
+  const API = /\/app\/trees\//.test(location.pathname);
+  const BY_WORD = new Map(ALL.map((b) => [b.word, b]));
+  let progress = API ? {} : store.get('progress', {});
+  const saveProgress = () => { if (!API) store.set('progress', progress); };
 
   // ───────────── Spaced repetition (Leitner boxes) ─────────────
   // progress[key] = { box, due, intro, seen, lapses, last }
@@ -38,22 +46,60 @@
   //   due / intro / last are local day numbers (see today()).
   const INTERVALS = [0, 1, 3, 7, 16, 35, 80]; // days until next review, per box
   const KNOWN_BOX = 3; // a word counts as "known" once it has survived a 7-day gap
-  const today = () => { const d = new Date(); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 864e5); };
+  let dayOffset = 0; // API mode: the server's "today" wins over this device's clock
+  const localDay = () => { const d = new Date(); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 864e5); };
+  const today = () => localDay() + dayOffset;
 
-  // Migrate progress saved by the first version ({ s: 'known' | 'learning', streak }).
-  (() => {
+  // Upgrade progress saved by the first version ({ s: 'known' | 'learning', streak }).
+  function upgradeOld(obj) {
     let changed = false;
     const t = today();
-    Object.keys(progress).forEach((k) => {
-      const p = progress[k];
-      if (p.box !== undefined) return;
-      progress[k] = p.s === 'known'
+    Object.keys(obj).forEach((k) => {
+      const p = obj[k];
+      if (!p || p.box !== undefined) return;
+      obj[k] = p.s === 'known'
         ? { box: KNOWN_BOX, due: t + 1 + Math.floor(Math.random() * 7), seen: 1, lapses: 0 }
         : { box: 0, due: t, seen: 1, lapses: 0 };
       changed = true;
     });
-    if (changed) saveProgress();
-  })();
+    return changed;
+  }
+  if (!API && upgradeOld(progress)) saveProgress();
+
+  // ───────────── API (phone app mode) ─────────────
+  const newSessionId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  let toastTimer = null;
+  function toast(msg) {
+    let el = document.getElementById('wt-toast');
+    if (!el) { el = document.createElement('div'); el.id = 'wt-toast'; el.className = 'wt-toast'; el.setAttribute('role', 'status'); document.body.append(el); }
+    el.textContent = msg; el.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 5000);
+  }
+  async function apiCall(path, body) {
+    const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    const r = await fetch(path, opts);
+    if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 160)}`);
+    return r.json();
+  }
+  // Send a change; the server's state for that verb replaces the local guess.
+  async function sync(path, body, b) {
+    if (!API) return;
+    try {
+      const res = await apiCall(path, body);
+      if (res.state) progress[b.key] = res.state; else delete progress[b.key];
+      updateBadge();
+    } catch (e) {
+      toast(`Couldn’t save to the practice database (${e.message}). Check the connection.`);
+    }
+  }
+  async function loadServerProgress() {
+    const res = await apiCall('/word-trees/progress');
+    dayOffset = res.today - localDay();
+    progress = {};
+    Object.entries(res.progress).forEach(([word, p]) => { const b = BY_WORD.get(word); if (b) progress[b.key] = p; });
+  }
+  // Browser progress keyed by app key -> keyed by verb, as the API expects.
+  const byWord = (obj) => Object.fromEntries(Object.entries(obj).map(([k, p]) => [k.slice(k.indexOf('/') + 1), p]));
 
   function status(b) {
     const p = progress[b.key];
@@ -73,11 +119,20 @@
       progress[b.key] = p;
     }
     saveProgress();
+    sync('/word-trees/status', { word: b.word, status: s }, b);
   }
 
   // Every quiz / review answer goes through here. Correct answers only move a word up
   // when it is new or due, so practising the same word repeatedly can't inflate its interval.
-  function recordAnswer(b, ok) {
+  // In the phone app the answer is also saved in the database (`info`: kind, prompt, answer,
+  // latency, session), and the server's state replaces this local one.
+  function recordAnswer(b, ok, info) {
+    if (API && info) {
+      sync('/word-trees/answers', {
+        word: b.word, kind: info.kind, correct: ok, prompt: info.prompt.slice(0, 500),
+        answer: info.answer.slice(0, 300), latency_ms: info.latency, session_id: info.session,
+      }, b);
+    }
     const t = today();
     const fresh = !progress[b.key];
     const p = progress[b.key] || { box: 0, due: t, seen: 0, lapses: 0 };
@@ -102,6 +157,7 @@
     const t = today();
     progress[b.key] = { box: 0, due: t, intro: t, seen: 0, lapses: 0 };
     saveProgress();
+    sync('/word-trees/intro', { word: b.word }, b);
   }
 
   function dueWords() {
@@ -307,6 +363,98 @@
   }
   window.addEventListener('hashchange', route);
 
+  // ───────────── Progress: where it is saved, moving it (issue #36) ─────────────
+  // Standalone: progress lives in this browser; it can be downloaded as a file.
+  // Phone app: progress is in the database; progress saved earlier in this browser
+  // (localStorage) or in a downloaded file can be imported once, after a preview.
+  function renderSyncPanel() {
+    const box = document.getElementById('sync');
+    if (!box) return;
+    if (!API) {
+      const n = Object.keys(progress).length;
+      box.innerHTML = `<p class="section-title">Your progress</p>
+        <p class="sync-text">Saved in this browser only (${n} verb${n === 1 ? '' : 's'} started). To move it into the
+        practice app, download it here and import the file in the app’s word trees.</p>
+        <p><button type="button" class="btn" id="sync-download"${n ? '' : ' disabled'}>Download progress file</button></p>`;
+      const btn = document.getElementById('sync-download');
+      if (btn) btn.addEventListener('click', downloadProgress);
+      return;
+    }
+    const legacy = store.get('progress', null);
+    const pending = legacy && Object.keys(legacy).length && !store.get('migrated', null);
+    box.innerHTML = `<p class="section-title">Your progress</p>
+      <p class="sync-text">Saved in your practice database, shared with today’s plan: answers here count for
+      your streak, XP and daily goal.</p>
+      ${pending ? `<div class="sync-note" id="sync-legacy">This browser also has word-tree progress saved
+        earlier (${Object.keys(legacy).length} verbs). <button type="button" class="btn" id="sync-preview">Check what would be imported</button></div>` : ''}
+      <p class="sync-file"><label class="btn">Import a progress file
+        <input type="file" id="sync-file" accept="application/json,.json" hidden></label></p>
+      <div id="sync-result"></div>`;
+    const prev = document.getElementById('sync-preview');
+    if (prev) prev.addEventListener('click', () => previewImport(legacy, true));
+    document.getElementById('sync-file').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        previewImport(data.progress || data, false);
+      } catch (err) {
+        document.getElementById('sync-result').innerHTML = `<p class="sync-error">That file isn’t a word-tree progress file.</p>`;
+      }
+    });
+  }
+
+  function downloadProgress() {
+    const body = JSON.stringify({ app: 'wortbaeume', exported: new Date().toISOString(), progress: byWord(progress) }, null, 1);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
+    a.download = `wortbaeume-progress-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // Dry run first, then the import on a second click.
+  async function previewImport(raw, fromThisBrowser) {
+    const out = document.getElementById('sync-result');
+    const copy = JSON.parse(JSON.stringify(raw || {}));
+    upgradeOld(copy);
+    const words = Object.keys(copy).some((k) => k.includes('/')) ? byWord(copy) : copy;
+    let rep;
+    try {
+      rep = await apiCall('/word-trees/import', { progress: words, dry_run: true });
+    } catch (e) {
+      out.innerHTML = `<p class="sync-error">Couldn’t check the import (${esc(e.message)}).</p>`;
+      return;
+    }
+    const n = rep.added + rep.updated;
+    out.innerHTML = `<div class="sync-note">
+      <p><strong>${n} verb${n === 1 ? '' : 's'} would be imported</strong>: ${rep.added} not started in the database yet,
+      ${rep.updated} reviewed more recently in this progress. ${rep.kept} stay as they are (the database is as recent or newer).
+      ${rep.unknown.length ? `${rep.unknown.length} unknown verb(s) are skipped.` : ''}
+      No answers are added, so XP and streaks don’t change.</p>
+      <p>${n ? `<button type="button" class="btn primary" id="sync-go">Import ${n} verb${n === 1 ? '' : 's'}</button>` : ''}
+      <button type="button" class="btn" id="sync-cancel">${n ? 'Cancel' : 'OK'}</button></p></div>`;
+    document.getElementById('sync-cancel').addEventListener('click', () => {
+      if (!n && fromThisBrowser) store.set('migrated', new Date().toISOString());
+      renderSyncPanel();
+    });
+    const go = document.getElementById('sync-go');
+    if (go) go.addEventListener('click', async () => {
+      go.disabled = true;
+      try {
+        const done = await apiCall('/word-trees/import', { progress: words, dry_run: false });
+        if (fromThisBrowser) store.set('migrated', new Date().toISOString());
+        await loadServerProgress();
+        updateBadge(); updateIndex(); renderSyncPanel();
+        document.getElementById('sync-result').innerHTML =
+          `<p class="sync-done">Imported ${done.added + done.updated} verb(s).${fromThisBrowser ? ' The copy in this browser is kept but no longer used.' : ''}</p>`;
+      } catch (e) {
+        go.disabled = false;
+        toast(`Import failed (${e.message}).`);
+      }
+    });
+  }
+
   // ───────────── Index ─────────────
   let query = '';
   function renderIndex() {
@@ -342,7 +490,9 @@
 
       <div id="results"></div>
       <div class="grid" id="grid"></div>
+      <section class="sync-panel" id="sync"></section>
     `;
+    renderSyncPanel();
     const input = document.getElementById('q');
     input.addEventListener('input', () => { query = input.value; updateIndex(); });
     input.addEventListener('keydown', (e) => {
@@ -1012,6 +1162,8 @@
     const items = cfg.items.slice();
     const tries = new Map(); // word key → wrong answers this session
     const results = []; // { b, ok } for first attempts only
+    const session = newSessionId(); // one practice session in the database (issue #17)
+    let shownAt = 0;
     let idx = 0;
     let current = null;
 
@@ -1070,6 +1222,7 @@
       const b = it.b;
       if (it.type === 'intro') { showIntro(b); return; }
       current = makeQuestion(b, prefs.quizMode);
+      shownAt = performance.now();
       const q = current;
       let prompt;
       if (q.kind === 'de-en') prompt = `<p class="q-prompt t-${b.type}"><span>${wordHTML(b)}</span> ${speakBtn(sayWord(b))}</p><p class="q-hint">${MODE_PROMPT[q.kind]}</p>`;
@@ -1093,7 +1246,14 @@
       const b = q.b;
       const ok = q.options[n] === b;
       if (!results.some((r) => r.b === b)) results.push({ b, ok });
-      const p = recordAnswer(b, ok);
+      const chosen = q.options[n];
+      const p = recordAnswer(b, ok, {
+        kind: q.kind,
+        prompt: q.kind === 'de-en' ? b.word : q.kind === 'en-de' ? b.en : plain(b.ex.de),
+        answer: q.kind === 'de-en' ? chosen.en : chosen.word,
+        latency: Math.round(performance.now() - shownAt),
+        session,
+      });
       if (!ok) {
         tries.set(b.key, (tries.get(b.key) || 0) + 1);
         // Ask again later in this session (at most twice) so the right answer sticks.
@@ -1221,5 +1381,34 @@
   });
 
   updateDiagramNav();
-  route();
+  if (!API) {
+    route();
+  } else {
+    // Phone app: the brand mark leads back to today's session (no room for another
+    // nav link on a phone), then progress is loaded from the database.
+    const brand = document.querySelector('.brand');
+    if (brand) {
+      brand.href = '../';
+      brand.setAttribute('aria-label', 'Back to today’s session');
+      brand.title = 'Back to today';
+      brand.classList.add('back-today');
+      const arrow = document.createElement('i');   // not a span: the phone layout hides brand spans
+      arrow.className = 'back-arrow'; arrow.setAttribute('aria-hidden', 'true'); arrow.textContent = '‹';
+      brand.prepend(arrow);
+    }
+    const start = async () => {
+      $app.innerHTML = '<p class="lede">Loading your progress…</p>';
+      try {
+        await loadServerProgress();
+        route();
+      } catch (e) {
+        $app.innerHTML = `<div class="quiz"><p class="eyebrow">Word trees</p>
+          <h1 class="h1">Can’t reach the practice server.</h1>
+          <p class="lede">Your progress is in the practice database, so the trees need a connection. (${esc(e.message)})</p>
+          <p><button type="button" class="btn primary" id="retry">Try again</button></p></div>`;
+        document.getElementById('retry').addEventListener('click', start);
+      }
+    };
+    start();
+  }
 })();

@@ -1,8 +1,9 @@
 # Practice API + phone app (issue #68).  Built on the Raspberry Pi (arm64)
 # by `docker compose up -d --build`; see docs/PI_HOSTING.md.
 #
-# Only the engine (german_pipeline/) and the phone app (phone_app/) go in
-# the image (.dockerignore keeps out .env, output/, data/ and the rest).
+# Only the engine (german_pipeline/), the phone app (phone_app/) and the
+# word-trees app files go in the image (.dockerignore keeps out .env,
+# output/, data/ and the rest).
 # The database is not in the image: it is mounted at /data.
 FROM python:3.11-slim-bookworm
 
@@ -23,6 +24,9 @@ RUN pip install -r requirements-api.txt
 
 COPY german_pipeline/ german_pipeline/
 COPY phone_app/ phone_app/
+# The Wortbäume app, served inside the phone app at /app/trees/ (issue #36).
+COPY word_trees/index.html word_trees/app.js word_trees/styles.css word_trees/data.js word_trees/
+COPY word_trees/audio/ word_trees/audio/
 
 ARG GIT_COMMIT=unknown
 ENV GERMAN_PIPELINE_DB=/data/german.db \

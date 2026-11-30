@@ -10,6 +10,10 @@
 !pages/
 !assets/
 !word_trees/data.js
+!word_trees/index.html
+!word_trees/app.js
+!word_trees/styles.css
+!word_trees/audio/
 !.streamlit/config.toml
 !app.py
 !ui_utils.py

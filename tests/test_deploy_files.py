@@ -82,3 +82,17 @@ def test_the_key_reaches_only_the_admin_service_at_run_time():
     assert "env_file" not in api
     assert re.search(r"env_file:\s*\n\s*- path: \.env\s*\n\s*required: false", admin)
     assert "OPENAI" not in text
+
+
+def test_api_image_carries_the_word_trees_app():
+    """The phone app serves the Wortbäume app at /app/trees/ (issue #36)."""
+    allowed = {l.strip()[1:].rstrip("/") for l in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+               if l.strip().startswith("!")}
+    files = {"word_trees/index.html", "word_trees/app.js", "word_trees/styles.css",
+             "word_trees/data.js", "word_trees/audio"}
+    assert files <= allowed
+    docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY word_trees/index.html word_trees/app.js word_trees/styles.css word_trees/data.js word_trees/" in docker
+    assert "COPY word_trees/audio/ word_trees/audio/" in docker
+    for f in ("index.html", "app.js", "styles.css", "data.js", "audio/manifest.js"):
+        assert (ROOT / "word_trees" / f).is_file(), f
