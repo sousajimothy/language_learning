@@ -1608,14 +1608,7 @@ def _goal_value(g: "goals_mod.GoalStatus") -> str:
 
 def _freeze_text(st: "streak_mod.Streak") -> str:
     """'1 streak freeze (of 2)' or when the next one comes (issue #35)."""
-    if st.freezes:
-        s = "s" if st.freezes != 1 else ""
-        have = f"{st.freezes} streak freeze{s} (of {st.freeze_cap})"
-        return have if st.next_freeze_in is None else (
-            f"{have}, next after {st.next_freeze_in} more goal day"
-            f"{'s' if st.next_freeze_in != 1 else ''}")
-    n = st.next_freeze_in or 0
-    return f"a streak freeze after {n} more goal day{'s' if n != 1 else ''}"
+    return streak_mod.freeze_message(st)
 
 
 def _goal_line(g: "goals_mod.GoalStatus", st: "streak_mod.Streak") -> str:

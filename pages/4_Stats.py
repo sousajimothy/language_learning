@@ -5,16 +5,17 @@ pages/4_Stats.py — Practice performance statistics.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from html import escape as html_escape
 from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import daily, srs, storage
+from german_pipeline import daily, srs, storage, streak
 from ui_utils import (
-    build_plotly_layout, cutoff_iso, fmt_rate, fmt_ts,
-    get_db_path, get_plotly_colors, list_sources, open_db,
+    build_plotly_layout, cutoff_iso, fmt_rate, fmt_ts, fmt_xp,
+    get_db_path, get_plotly_colors, list_sources, load_engagement, open_db,
 )
 
 # ---------------------------------------------------------------------------
@@ -216,6 +217,38 @@ st.markdown(
     f'text-align:right;">Last practice: {fmt_ts(stats["last_seen"])}</div>',
     unsafe_allow_html=True,
 )
+
+# ---------------------------------------------------------------------------
+# Streak, XP, daily goal and streak freezes (#11, #12, #35, #81) — all sources
+# ---------------------------------------------------------------------------
+
+con = open_db(db_path)
+try:
+    # Needs schema v4 (Practice, the API and the CLI migrate the DB).
+    engagement = load_engagement(con) if storage.schema_version(con) >= 4 else None
+finally:
+    con.close()
+
+if engagement is not None:
+    st.markdown('<div class="section-lbl">Streak &amp; XP · all sources</div>',
+                unsafe_allow_html=True)
+    _s, _p = engagement.streak, engagement.progress
+    x1, x2, x3, x4 = st.columns(4)
+    _card(x1, f"🔥 {_s.current}", "Day streak",
+          f"longest {_s.longest} day{'s' if _s.longest != 1 else ''}")
+    _card(x2, f"Level {_p.level}", f"{fmt_xp(_p.total)} XP",
+          f"{fmt_xp(_p.to_next)} XP to Level {_p.level + 1}")
+    _card(x3, _s.goal_run, "Goal days in a row",
+          f"today {engagement.goal.done} / {engagement.goal.goal}"
+          + (" · met" if engagement.goal.met else ""))
+    _card(x4, f"🧊 {_s.freezes} / {_s.freeze_cap}", "Streak freezes",
+          html_escape(engagement.freeze_text) if not _s.freezes or _s.next_freeze_in
+          else "store full")
+    st.markdown(
+        f'<div style="font-size:0.8rem;margin-top:0.4rem;opacity:0.7;">'
+        f'🔥 {html_escape(streak.message(_s))}</div>',
+        unsafe_allow_html=True,
+    )
 
 # ---------------------------------------------------------------------------
 # Review schedule — today's plan, 7-day forecast, box distribution (#31, #59)

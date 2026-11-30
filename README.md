@@ -100,6 +100,8 @@ micromamba run -n language_learning_env python cli.py llm-check
 
 There's also a **Check OpenAI connection** button in the sidebar (under 🔌 OpenAI). If the model is the problem, the check lists the models your key can use.
 
+The Streamlit pages show the daily streak, XP and level, the daily goal and streak freezes too, with the same numbers as the phone app and the CLI: **Home** has a "Streak & progress" row; **Practice** shows them before the session, the XP of each answer and a 🎯 goal counter during it (with "Daily goal reached!", a freeze earned or a level-up when they happen), and a summary at the end; **Stats** has a "Streak & XP" section.
+
 ---
 
 ## Practice from the terminal (CLI)

@@ -10,6 +10,11 @@ break, and a "done for today" state.  New items are mixed in among the
 reviews (issue #63), marked "New word" on the question card, and the
 question header shows how many of the session's items are new.  Extra
 practice ("keep going") is optional and uses the session options below it.
+
+The daily streak, XP and level, the daily goal and streak freezes (issues
+#11, #12, #35; shown here since #81) come from the engine, as on the phone
+app: before the session, on every answer (XP earned, goal progress, goal
+reached, freeze earned, level-up) and in the summary.
 """
 
 from __future__ import annotations
@@ -23,15 +28,18 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import daily, drills, latency, srs, storage
+from german_pipeline import daily, drills, goals, latency, srs, storage, streak, xp
 from german_pipeline import grade as grade_module
 from ui_utils import (
     MODE_ALLOWED_TYPES,
     auto_resolve_source,
     build_plotly_layout,
+    engagement_note_html,
+    fmt_xp,
     get_db_path,
     get_plotly_colors,
     list_sources,
+    load_engagement,
     open_db,
 )
 
@@ -123,6 +131,16 @@ def _inject_css() -> None:
 }
 .score-correct { color: #68D391; }
 .score-wrong   { color: #FC8181; }
+/* Daily goal and session XP (#81) */
+.score-goal { opacity: 0.75; }
+.score-goal.met { color: #68D391; opacity: 1; }
+.score-xp { color: #B794F4; }
+.xp-gain {
+    display: inline-block; margin-left: 0.5rem; padding: 0.1rem 0.55rem;
+    border-radius: 999px; font-size: 0.85rem; font-weight: 700; vertical-align: 0.1rem;
+    color: #B794F4; border: 1px solid currentColor;
+}
+.result-extra { font-size: 0.9rem; font-weight: 700; margin-top: 0.5rem; }
 
 /* ── Drill badge ──────────────────────────────────────────── */
 .drill-badge {
@@ -328,6 +346,11 @@ def _start_session(items: list[dict], *, kind: str, mode: str, n: int,
         st.warning(f"No items eligible for mode '{mode}'. "
                    "Try 'mixed' or import more vocabulary.")
         st.stop()
+    con = open_db(get_db_path())
+    try:
+        goal = goals.status(con)
+    finally:
+        con.close()
     st.session_state.update({
         "practice_phase":         "question",
         "practice_kind":          kind,
@@ -346,8 +369,27 @@ def _start_session(items: list[dict], *, kind: str, mode: str, n: int,
         "practice_correct_latencies": [],
         "practice_attempt_log":   [],
         "practice_t_start":       time.perf_counter(),
+        # Issues #12 / #35 (#81): XP this session, live goal progress.
+        "practice_xp_earned":     0,
+        "practice_level_up":      None,
+        "practice_goal":          {"goal": goal.goal, "done": goal.done, "met": goal.met},
     })
     st.rerun()
+
+
+def _score_pill_html(n_correct: int, n_wrong: int) -> str:
+    """✅ / ❌ counts plus today's goal and this session's XP (#81)."""
+    goal = st.session_state.get("practice_goal")
+    earned = st.session_state.get("practice_xp_earned", 0)
+    extra = ""
+    if goal:
+        extra += (f'<span class="score-goal{" met" if goal["met"] else ""}" title="Daily goal">'
+                  f'🎯 {goal["done"]}/{goal["goal"]}</span>')
+    if earned:
+        extra += f'<span class="score-xp" title="XP this session">+{fmt_xp(earned)} XP</span>'
+    return (f'<div class="score-pill" style="margin-top:-0.75rem;margin-bottom:0.5rem;">'
+            f'<span class="score-correct">✅ {n_correct}</span>'
+            f'<span class="score-wrong">❌ {n_wrong}</span>{extra}</div>')
 
 
 def _plan_html(plan: daily.TodayPlan) -> str:
@@ -449,6 +491,7 @@ if phase == "config":
     try:
         plan = daily.today_plan(con)   # all sources, same as Home and the API
         settings = daily.get_settings(con)
+        engagement = load_engagement(con)   # streak, XP, goal (#81)
     finally:
         con.close()
 
@@ -458,13 +501,17 @@ if phase == "config":
         if plan.planned_today:
             st.progress(min(1.0, plan.done_today / plan.planned_today),
                         text=f"{plan.done_today} of {plan.planned_today} done today")
+        st.markdown(f'<div class="plan-note">{engagement_note_html(engagement)}</div>',
+                    unsafe_allow_html=True)
         with st.expander("Daily goal"):
             g1, g2 = st.columns(2)
             new_goal = g1.number_input(
                 "Reviews per day", min_value=daily.GOAL_RANGE[0], max_value=daily.GOAL_RANGE[1],
                 value=settings.goal, step=5,
                 help="Today's plan shows at most this many reviews, most at-risk first. "
-                     "Anything else waits for the next days.")
+                     "Anything else waits for the next days. It is also the daily goal: "
+                     "meeting it 3 days in a row earns a streak freeze (up to 2), and a day "
+                     "without practice uses one, so the streak survives.")
             new_cap = g2.number_input(
                 "New words per day", min_value=daily.NEW_PER_DAY_RANGE[0],
                 max_value=daily.NEW_PER_DAY_RANGE[1], value=settings.new_per_day, step=5,
@@ -597,13 +644,7 @@ elif phase == "question":
 
     # ── Header ────────────────────────────────────────────────────────
     st.markdown("## 🎓 Practice")
-    st.markdown(
-        f'<div class="score-pill" style="margin-top:-0.75rem;margin-bottom:0.5rem;">'
-        f'<span class="score-correct">✅ {n_correct}</span>'
-        f'<span class="score-wrong">❌ {n_wrong}</span>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown(_score_pill_html(n_correct, n_wrong), unsafe_allow_html=True)
 
     # ── Progress bar ──────────────────────────────────────────────────
     st.markdown(_question_meta_html(q_num, n), unsafe_allow_html=True)
@@ -677,19 +718,35 @@ elif phase == "question":
             )
 
         item = st.session_state["practice_current_item"]
+        today = srs.today()
         con = open_db(db_path)
         try:
-            # Logs the attempt and moves the item's Leitner box (srs.py).
+            goal_met_before = goals.met_on(con, today)
+            xp_before = xp.total_xp(con)
+            # Logs the attempt (with its XP) and moves the item's Leitner box
+            # (srs.py); stores today as a goal day once the goal is met (#35).
             # latency_ms is passed on to srs.interval_days, the hook for
             # TODO(srs-latency).
             review = storage.record_attempt(
                 con,
                 vocab_id=item["id"], drill_type=drill_type, prompt=prompt,
                 user_answer=user_answer, is_correct=is_correct,
-                error_tags=error_tags, latency_ms=latency_ms,
+                error_tags=error_tags, latency_ms=latency_ms, on=today,
             )
+            earned = xp.attempt_xp(drill_type, is_correct, error_tags)
+            goal_now = goals.status(con, today=today)
+            goal_just_met = not goal_met_before and goals.met_on(con, today)
+            freeze_earned = (goal_just_met
+                             and streak.get_streak(con, today=today).freeze_earned_today)
         finally:
             con.close()
+        level_up = xp.level_up(xp_before, xp_before + earned)
+        st.session_state["practice_xp_earned"] = (
+            st.session_state.get("practice_xp_earned", 0) + earned)
+        if level_up:
+            st.session_state["practice_level_up"] = level_up
+        st.session_state["practice_goal"] = {
+            "goal": goal_now.goal, "done": goal_now.done, "met": goal_now.met}
 
         if is_correct:
             st.session_state["practice_n_correct"] += 1
@@ -719,6 +776,10 @@ elif phase == "question":
             "srs_box":     review.box,
             "srs_due":     review.due_date,
             "was_due":     item.get("due", False),
+            "xp_earned":     earned,
+            "goal_just_met": goal_just_met,
+            "freeze_earned": freeze_earned,
+            "level_up":      level_up,
         }
         st.session_state["practice_phase"] = "answer"
         st.rerun()
@@ -742,13 +803,7 @@ elif phase == "answer":
 
     # ── Header ────────────────────────────────────────────────────────
     st.markdown("## 🎓 Practice")
-    st.markdown(
-        f'<div class="score-pill" style="margin-top:-0.75rem;margin-bottom:0.5rem;">'
-        f'<span class="score-correct">✅ {n_correct}</span>'
-        f'<span class="score-wrong">❌ {n_wrong}</span>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown(_score_pill_html(n_correct, n_wrong), unsafe_allow_html=True)
 
     st.markdown(_question_meta_html(q_num, n), unsafe_allow_html=True)
     st.progress((q_num + 1) / n)
@@ -798,6 +853,18 @@ elif phase == "answer":
                "slow": "Slow: 8 s or more, worth more practice"}[tier]
         badge_html = (f'<span class="latency-badge latency-{tier}" title="{tip}">'
                       f'{latency.badge(res["latency_ms"])}</span>')
+    # XP for this answer (#12); nothing is shown for 0 XP.
+    if res.get("xp_earned"):
+        badge_html += f'<span class="xp-gain">+{res["xp_earned"]} XP</span>'
+    # Daily goal reached, freeze earned, level-up (#35, #12).
+    extra_html = ""
+    if res.get("goal_just_met"):
+        extra_html += ('<div class="result-extra">🎯 Daily goal reached!'
+                       + (' 🧊 You earned a streak freeze.' if res.get("freeze_earned") else '')
+                       + '</div>')
+    if res.get("level_up"):
+        extra_html += (f'<div class="result-extra">🎉 Level up! You reached Level '
+                       f'{res["level_up"]}.</div>')
 
     review_html = ""
     if res.get("srs_due") is not None:
@@ -814,6 +881,7 @@ elif phase == "answer":
         f'<div class="result-answer" style="color:var(--text-color);">{gold_html}</div>'
         f'{your_html}'
         f'{review_html}'
+        f'{extra_html}'
         f'</div>',
         unsafe_allow_html=True,
     )
@@ -918,6 +986,22 @@ elif phase == "summary":
             + "<br>".join(notes) + '</div>',
             unsafe_allow_html=True,
         )
+
+    # ── Streak, XP and daily goal (#81) ───────────────────────────────
+    con = open_db(db_path)
+    try:
+        engagement = load_engagement(con)
+    finally:
+        con.close()
+    session_xp = st.session_state.get("practice_xp_earned", 0)
+    xp_notes = []
+    if session_xp:
+        xp_notes.append(f'✨ <b>+{fmt_xp(session_xp)} XP</b> this session')
+    if st.session_state.get("practice_level_up"):
+        xp_notes.append(f'🎉 <b>Level up!</b> You reached Level '
+                        f'{st.session_state["practice_level_up"]}.')
+    st.markdown('<div class="plan-note">' + "<br>".join(xp_notes + [engagement_note_html(engagement)])
+                + '</div>', unsafe_allow_html=True)
 
     # ── Metric row ────────────────────────────────────────────────────
     # Avg response over correct answers; shown from 3 correct answers up (#15)

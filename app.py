@@ -35,8 +35,10 @@ render_sidebar()
 def home_page() -> None:
     from datetime import datetime, timezone
     from pathlib import Path
-    from ui_utils import get_db_path
+    from html import escape
+    from ui_utils import fmt_xp, get_db_path, load_engagement
     from german_pipeline import daily, storage
+    from german_pipeline import streak as streak_mod
 
     # ── CSS ──────────────────────────────────────────────────────────────────
     st.markdown("""
@@ -226,6 +228,7 @@ def home_page() -> None:
     last_str      = "—"
     schedule      = None
     plan          = None
+    engagement    = None
     db_ok = False
 
     if db_exists:
@@ -238,6 +241,9 @@ def home_page() -> None:
                 last_ts       = con.execute("SELECT MAX(ts) FROM attempts").fetchone()[0]
                 schedule      = storage.query_review_schedule(con)   # all sources
                 plan          = daily.today_plan(con) if schedule is not None else None
+                # Streak, XP and goal (#81) need schema v4; Practice migrates.
+                if storage.schema_version(con) >= 4:
+                    engagement = load_engagement(con)
             finally:
                 con.close()
             accuracy_str = f"{acc_row * 100:.0f}%" if acc_row is not None else "—"
@@ -282,6 +288,32 @@ def home_page() -> None:
                    "keep going is optional" if plan.done_for_today else "")
         _stat_card(r3, next_week, "Coming up this week",
                    f"at {plan.goal} reviews a day · see Stats")
+
+    # ── Streak, XP and daily goal (issues #11, #12, #35, #81) ─────────────
+    # Same numbers as the phone app and `cli.py goal`.
+    if engagement is not None:
+        e = engagement
+        st.markdown('<div class="section-lbl">Streak &amp; progress</div>',
+                    unsafe_allow_html=True)
+        e1, e2, e3 = st.columns(3)
+        s = e.streak
+        _stat_card(e1, f"🔥 {s.current}", "Day streak",
+                   f"longest {s.longest} day{'s' if s.longest != 1 else ''}"
+                   if s.longest > s.current else
+                   ("your longest yet" if s.current >= 2 else ""))
+        p = e.progress
+        _stat_card(e2, f"Level {p.level}", f"{fmt_xp(p.total)} XP",
+                   f"{fmt_xp(p.to_next)} XP to Level {p.level + 1}"
+                   + (f" · +{fmt_xp(p.today)} today" if p.today else ""))
+        g = e.goal
+        _stat_card(e3, f"🎯 {g.done} / {g.goal}",
+                   "Daily goal met" if g.met else "Daily goal",
+                   f"🧊 {escape(e.freeze_text)}")
+        st.markdown(
+            f'<div style="font-size:0.85rem;margin-top:0.5rem;opacity:0.75;">'
+            f'🔥 {escape(streak_mod.message(s))}</div>',
+            unsafe_allow_html=True,
+        )
 
     # ── Workflow stepper ──────────────────────────────────────────────────
     st.markdown(
