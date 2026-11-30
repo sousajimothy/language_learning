@@ -304,3 +304,35 @@ def test_freeze_earned_on_the_third_goal_day_and_shown_in_stats(db):
     assert "🧊 You earned a streak freeze (1 of 2)." in out
     r = CliRunner().invoke(app, ["stats", "--db", str(db), "--source-prefix", "pipeline:"])
     assert "Streak freezes : 1 streak freeze (of 2), next after 3 more goal days" in r.output
+
+
+# ---------------------------------------------------------------------------
+# Accuracy vs. the previous session (issue #17)
+# ---------------------------------------------------------------------------
+
+def test_session_summary_compares_with_the_previous_session(db):
+    out = _run(db, "--n", "3")                         # blank answers: 0%
+    assert "vs. last sess  : (no prior session)" in out
+    sids = _rows_cli(db, "SELECT DISTINCT session_id FROM attempts")
+    assert len(sids) == 1 and sids[0][0]
+    out = _run(db, "--n", "2")                         # too short to compare
+    assert "vs. last sess" not in out
+    out = _run(db, "--n", "3")
+    assert "vs. last sess  : → same as last (0%)" in out
+    assert len(_rows_cli(db, "SELECT DISTINCT session_id FROM attempts")) == 3
+
+
+def test_stats_and_report_show_the_last_session(db):
+    _run(db, "--n", "5")                               # at least 3 pipeline answers
+    for cmd in ("stats", "report"):
+        r = CliRunner().invoke(app, [cmd, "--db", str(db), "--source-prefix", "pipeline:"])
+        assert r.exit_code == 0, r.output
+        assert "Last session   : 0%  (no prior session)" in r.output
+
+
+def _rows_cli(db, sql):
+    con = storage.connect(db)
+    try:
+        return con.execute(sql).fetchall()
+    finally:
+        con.close()

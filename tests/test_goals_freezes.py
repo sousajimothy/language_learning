@@ -224,6 +224,6 @@ def test_migration_v4_marks_past_days_that_met_the_goal(tmp_path):
 
     con = storage.connect(path)
     storage.init_db(con)
-    assert storage.schema_version(con) == storage.SCHEMA_VERSION == 4
+    assert storage.schema_version(con) == storage.SCHEMA_VERSION
     assert con.execute("SELECT day, goal, done, met_at FROM goal_days ORDER BY day").fetchall() == [
         ((TODAY - 3 * D).isoformat(), 5, 5, None), ((TODAY - D).isoformat(), 5, 7, None)]

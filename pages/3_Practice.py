@@ -28,7 +28,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import daily, drills, goals, latency, srs, storage, streak, xp
+from german_pipeline import daily, drills, goals, latency, sessions, srs, storage, streak, xp
 from german_pipeline import grade as grade_module
 from ui_utils import (
     MODE_ALLOWED_TYPES,
@@ -373,6 +373,8 @@ def _start_session(items: list[dict], *, kind: str, mode: str, n: int,
         "practice_xp_earned":     0,
         "practice_level_up":      None,
         "practice_goal":          {"goal": goal.goal, "done": goal.done, "met": goal.met},
+        # Issue #17: stored with every answer, compared with the previous session.
+        "practice_session_id":    sessions.new_session_id(),
     })
     st.rerun()
 
@@ -732,6 +734,7 @@ elif phase == "question":
                 vocab_id=item["id"], drill_type=drill_type, prompt=prompt,
                 user_answer=user_answer, is_correct=is_correct,
                 error_tags=error_tags, latency_ms=latency_ms, on=today,
+                session_id=st.session_state.get("practice_session_id"),
             )
             earned = xp.attempt_xp(drill_type, is_correct, error_tags)
             goal_now = goals.status(con, today=today)
@@ -991,10 +994,15 @@ elif phase == "summary":
     con = open_db(db_path)
     try:
         engagement = load_engagement(con)
+        sid = st.session_state.get("practice_session_id")
+        session_delta = sessions.delta(con, sid) if sid else None
     finally:
         con.close()
     session_xp = st.session_state.get("practice_xp_earned", 0)
     xp_notes = []
+    # Accuracy vs. the previous session (#17): factual, neutral colour.
+    if session_delta is not None:   # None: fewer than 3 answers, not compared
+        xp_notes.append(f'📈 <b>vs. last session:</b> {html_escape(session_delta.label())}')
     if session_xp:
         xp_notes.append(f'✨ <b>+{fmt_xp(session_xp)} XP</b> this session')
     if st.session_state.get("practice_level_up"):

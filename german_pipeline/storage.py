@@ -100,7 +100,8 @@ CREATE TABLE IF NOT EXISTS attempts (
     error_tags  TEXT,
     latency_ms  INTEGER,
     ts          TEXT    NOT NULL,
-    xp          INTEGER NOT NULL DEFAULT 0   -- XP earned (german_pipeline.xp, #12)
+    xp          INTEGER NOT NULL DEFAULT 0,  -- XP earned (german_pipeline.xp, #12)
+    session_id  TEXT                         -- practice session (german_pipeline.sessions, #17)
 );
 """
 
@@ -221,7 +222,7 @@ _ALL_DDL = [
 
 #: Schema version stored in ``PRAGMA user_version``.  Bump it and add a step
 #: to ``_migrate`` when existing DBs need data changes, not just new tables.
-SCHEMA_VERSION: int = 4
+SCHEMA_VERSION: int = 5
 
 #: Seconds a connection waits for a lock held by another process before
 #: "database is locked".  On the Pi the API (phone) and Streamlit (admin)
@@ -290,6 +291,15 @@ def _migrate(con: sqlite3.Connection) -> None:
         from german_pipeline import goals   # goals -> daily -> storage
         goals.backfill(con)
         version = 4
+    if version < 5:
+        # v5 (#17): practice session per answer.  Answers saved before had
+        # none: group them by 30-minute gaps so the first new session has a
+        # previous one to compare with.
+        _add_column_if_missing(con, "attempts", "session_id", "TEXT")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_attempts_session ON attempts(session_id)")
+        from german_pipeline import sessions   # sessions -> storage
+        sessions.backfill(con)
+        version = 5
     con.execute(f"PRAGMA user_version = {int(version)}")
 
 
@@ -313,12 +323,15 @@ def record_attempt(
     latency_ms: Optional[int],
     ts: Optional[str] = None,
     on: Optional[date] = None,
+    session_id: Optional[str] = None,
 ) -> srs.ReviewState:
     """Log one practice answer and update the item's review schedule.
 
-    The ``attempts`` row (with the answer's XP, ``xp.attempt_xp``) and the
-    ``review_state`` update are committed together.  *ts* defaults to now (UTC ISO); *on* is the schedule day and
-    defaults to today (local).  Returns the item's new review state.
+    The ``attempts`` row (with the answer's XP, ``xp.attempt_xp``, and its
+    *session_id*, ``sessions.new_session_id``) and the ``review_state``
+    update are committed together.  *ts* defaults to now (UTC ISO); *on* is
+    the schedule day and defaults to today (local).  Returns the item's new
+    review state.
     """
     if ts is None:
         ts = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -326,11 +339,11 @@ def record_attempt(
         con.execute(
             "INSERT INTO attempts "
             "(vocab_id, drill_type, prompt, user_answer, is_correct, "
-            " error_tags, latency_ms, ts, xp) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " error_tags, latency_ms, ts, xp, session_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (vocab_id, drill_type, prompt, user_answer, int(is_correct),
              error_tags, latency_ms, ts,
-             xp.attempt_xp(drill_type, bool(is_correct), error_tags)),
+             xp.attempt_xp(drill_type, bool(is_correct), error_tags), session_id),
         )
         state = srs.record_answer(
             con, vocab_id, bool(is_correct), on=on, latency_ms=latency_ms,

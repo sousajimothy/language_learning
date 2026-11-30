@@ -126,6 +126,14 @@ def test_practice_shows_streak_goal_and_xp_and_announces_the_goal(db):
     text = _text(at)
     assert "Daily goal met: 5 / 5 today" in text
     assert "Day 1 of your streak. Nice start!" in text
+    # Issue #17: the 5 answers share one session id; first session, nothing to compare.
+    assert "vs. last session:</b> (no prior session)" in text
+    con = storage.connect(db)
+    try:
+        assert con.execute("SELECT COUNT(DISTINCT session_id), COUNT(*) FROM attempts "
+                           "WHERE session_id IS NOT NULL").fetchone() == (1, 5)
+    finally:
+        con.close()
     assert not any(w in text.lower() for w in PUNITIVE)
 
 

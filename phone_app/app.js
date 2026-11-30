@@ -102,6 +102,10 @@
       h('span', { class: 'streak-msg' }, st.message));
   }
 
+  // One id per session (issue #17); crypto.randomUUID needs https, so build one.
+  const newSessionId = () =>
+    `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
   const fmtXp = (n) => Number(n).toLocaleString('en-US').replace(/,/g, ' ');
 
   // Level and XP (issue #12): total XP, a bar through the current level.
@@ -212,7 +216,8 @@
   }
 
   function start(items, extra, goal) {
-    Object.assign(S, { items, i: 0, results: [], extra, busy: false, goal: goal || null });
+    Object.assign(S, { items, i: 0, results: [], extra, busy: false, goal: goal || null,
+      sessionId: newSessionId() });
     question();
   }
 
@@ -301,7 +306,7 @@
     try {
       res = await api('/answers', {
         vocab_id: it.vocab_id, drill_type: it.drill_type, prompt: it.prompt,
-        answer, latency_ms: latency,
+        answer, latency_ms: latency, session_id: S.sessionId,
       });
     } catch (e) {
       controls.forEach((c) => { c.disabled = false; });
@@ -371,12 +376,19 @@
     const ok = S.results.filter((r) => r.correct).length;
     show(h('p', { class: 'loading' }, 'Saving…'));
     let q = null;
+    let sess = null;
     try { q = await api('/queue'); } catch (e) { /* summary still useful offline */ }
+    try { sess = await api(`/sessions/${encodeURIComponent(S.sessionId)}`); } catch (e) { /* optional */ }
     const parts = [
       h('p', { class: 'muted' }, S.extra ? 'Bonus round done' : 'Session done'),
       h('p', { class: 'big' }, `${ok} / ${n}`),
       h('p', { class: 'muted' }, `correct${n - ok ? ` · ${plural(n - ok, 'word')} to see again soon` : ''}`),
     ];
+    // Accuracy vs. the previous session (issue #17); neutral colours only.
+    if (sess && sess.comparable) {     // fewer than 3 answers: not compared
+      parts.push(h('p', { class: `delta ${sess.direction}` },
+        `${sess.accuracy}% · vs. last session: ${sess.label.replace(/\s+/g, ' ')}`));
+    }
     const earned = S.results.reduce((sum, r) => sum + ((r.xp && r.xp.earned) || 0), 0);
     const levelUp = Math.max(0, ...S.results.map((r) => (r.xp && r.xp.level_up) || 0));
     if (earned) parts.push(h('p', { class: 'xp-session' }, `+${fmtXp(earned)} XP this session`));

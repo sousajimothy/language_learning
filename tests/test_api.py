@@ -537,3 +537,46 @@ def test_meeting_the_goal_a_third_day_in_a_row_earns_a_freeze(client, db):
                                 "freeze_earned": True, "freezes": 1}
     s = client.get("/queue").json()["streak"]
     assert (s["current"], s["freezes"], s["goal_run"], s["freeze_earned_today"]) == (3, 1, 3, True)
+
+
+# ---------------------------------------------------------------------------
+# Session accuracy delta (issue #17)
+# ---------------------------------------------------------------------------
+
+def test_session_summary_compares_with_the_previous_session(client, db):
+    items = client.get("/queue").json()["items"]
+
+    def run(sid, k0, answers):
+        for it, a in zip(items[k0:], answers):
+            r = client.post("/answers", json={"vocab_id": it["vocab_id"], "drill_type": it["drill_type"],
+                                              "prompt": it["prompt"], "answer": a, "session_id": sid})
+            assert r.status_code == 200, r.text
+
+    run("first-session", 0, ["wrong"] * 3)
+    s = client.get("/sessions/first-session").json()
+    assert s["comparable"] is True and s["accuracy"] == 0 and s["label"] == "(no prior session)"
+    assert _rows(db, "SELECT DISTINCT session_id FROM attempts") == [("first-session",)]
+
+    run("second", 3, ["wrong"] * 2)
+    s = client.get("/sessions/second").json()
+    assert (s["attempts"], s["comparable"], s["label"]) == (2, False, None)
+
+    con = storage.connect(db)
+    con.execute("UPDATE attempts SET ts = '2026-01-01T10:00:00+00:00' WHERE session_id = 'first-session'")
+    con.commit()
+    con.close()
+    gold = "das Haus"
+    for _ in range(3):
+        client.post("/answers", json={"vocab_id": 3, "drill_type": "en_to_de", "prompt": "Translate to German: house",
+                                      "answer": gold, "session_id": "third"})
+    s = client.get("/sessions/third").json()
+    assert s == {"session_id": "third", "attempts": 3, "correct": 3, "accuracy": 100,
+                 "comparable": True, "previous_accuracy": 0, "previous_attempts": 3,
+                 "points": 100, "direction": "up", "label": "▲ +100%  (was 0%)"}
+
+
+def test_session_errors(client):
+    assert client.get("/sessions/unknown").status_code == 404
+    r = client.post("/answers", json={"vocab_id": 3, "drill_type": "en_to_de", "prompt": "p",
+                                      "answer": "x", "session_id": "bad id!"})
+    assert r.status_code == 422

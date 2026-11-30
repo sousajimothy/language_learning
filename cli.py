@@ -64,6 +64,7 @@ from german_pipeline import streak as streak_mod
 from german_pipeline import xp as xp_mod
 from german_pipeline import goals as goals_mod
 from german_pipeline import srs as srs_mod
+from german_pipeline import sessions as sessions_mod
 
 app = typer.Typer(
     name="german-pipeline",
@@ -396,6 +397,7 @@ def _print_stats_block(
     s: dict, days: int, header: str = "📊 Practice stats",
     day_streak: "Optional[streak_mod.Streak]" = None,
     progress: "Optional[xp_mod.Progress]" = None,
+    last_session: "Optional[sessions_mod.Delta]" = None,
 ) -> None:
     """Render the summary metrics block shared by stats and report."""
     att = s["attempts_count"]
@@ -422,7 +424,31 @@ def _print_stats_block(
            f"{_fmt_xp(progress.to_next)} to Level {progress.level + 1})\n"
            if progress else "")
         + (f"   Streak freezes : {_freeze_text(day_streak)}\n" if day_streak else "")
+        + (f"   Last session   : {_last_session_value(last_session)}\n" if last_session else "")
     )
+
+
+def _last_session(con, source, source_prefix, pipeline_only) -> "Optional[sessions_mod.Delta]":
+    """Last session vs. the one before, within the stats source filter (#17).
+
+    Needs ``attempts.session_id`` (``stats``/``report`` don't migrate the DB).
+    """
+    if not any(r[1] == "session_id" for r in con.execute("PRAGMA table_info(attempts)")):
+        return None
+    if source is None and source_prefix is None and pipeline_only:
+        source_prefix = "pipeline:"
+    return sessions_mod.last_session_delta(con, source=source, source_prefix=source_prefix)
+
+
+def _last_session_value(d: "sessions_mod.Delta") -> str:
+    """'80%  (▲ +12% vs. prior 68%)' for stats/report (issue #17)."""
+    if d.previous is None:
+        return f"{d.current.pct}%  (no prior session)"
+    arrow = {"up": "▲", "down": "▼", "same": "→"}[d.direction]
+    sign = f"+{d.points}" if d.points > 0 else str(d.points)
+    if d.points == 0:
+        return f"{d.current.pct}%  (→ same as prior)"
+    return f"{d.current.pct}%  ({arrow} {sign}% vs. prior {d.previous.pct}%)"
 
 
 # Column widths for the worst-items table
@@ -1368,7 +1394,7 @@ def _practice_plan(con, n, source, source_prefix, allowed_types, rng, notes) -> 
         return drills.pick_plan_drill(item, pool, rng, allowed_types)
 
     result = _ask_items(con, items, len(items), len(items), pick)
-    _print_session_summary(con, result)
+    _print_session_summary(con, result, source=source, source_prefix=source_prefix)
 
     after = daily_plan.today_plan(con, source=source, source_prefix=source_prefix)
     if plan.welcome_back and result.answered:
@@ -1421,7 +1447,12 @@ def _practice_extra(con, n, source, source_prefix, seed, mode, allowed_types, rn
             f"⚠️  Only {result.answered}/{n} questions generated — "
             f"not enough {mode.value!r}-eligible items in the pool.\n"
         )
-    _print_session_summary(con, result)
+    # Compare within the same items as this session (issue #17).
+    if source:
+        filt = {"source": source}
+    else:
+        filt = {"source_prefix": source_prefix if source_prefix is not None else "pipeline:"}
+    _print_session_summary(con, result, **filt)
 
 
 @dataclasses.dataclass
@@ -1432,6 +1463,8 @@ class _SessionResult:
     correct_latencies: list = dataclasses.field(default_factory=list)
     xp_earned: int = 0          # issue #12
     xp_bonus: bool = False      # a cloze / article bonus was part of it
+    #: Stored with every answer of this run (issue #17).
+    session_id: str = dataclasses.field(default_factory=lambda: sessions_mod.new_session_id())
 
 
 def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
@@ -1555,6 +1588,7 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
             error_tags=error_tags,
             latency_ms=latency_ms,
             on=today,
+            session_id=res.session_id,
         )
         if not goal_met_before and goals_mod.met_on(con, today):
             typer.echo("  🎯 Daily goal reached!")
@@ -1569,13 +1603,18 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
     return res
 
 
-def _print_session_summary(con, res: _SessionResult) -> None:
+def _print_session_summary(con, res: _SessionResult, source=None, source_prefix=None) -> None:
     answered = res.answered
     pct = int(res.n_correct / answered * 100) if answered else 0
     total_attempts = con.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+    # Issue #17: vs. the previous session with ≥3 answers (same source filter);
+    # sessions with fewer than 3 answers are not compared.
+    delta = sessions_mod.delta(con, res.session_id, source=source, source_prefix=source_prefix)
+    delta_line = f"   vs. last sess  : {delta.label()}\n" if delta else ""
     typer.echo(
         f"── Session complete ─────────────────────\n"
         f"   Score          : {res.n_correct}/{answered} correct ({pct}%)\n"
+        f"{delta_line}"
         f"   Total attempts : {total_attempts} (all sessions)\n"
         f"   Best streak    : {res.best_streak}  🔥\n"
         f"{_avg_response_line(res.correct_latencies)}"
@@ -1671,10 +1710,12 @@ def stats(
         )
         day_streak = streak_mod.get_streak(con)
         progress = _xp_progress(con)
+        last_session = _last_session(con, source, source_prefix, pipeline_only)
     finally:
         con.close()
 
-    _print_stats_block(s, days, day_streak=day_streak, progress=progress)
+    _print_stats_block(s, days, day_streak=day_streak, progress=progress,
+                       last_session=last_session)
 
 
 @app.command("report")
@@ -1740,11 +1781,12 @@ def report(
         most_missed = storage.query_most_missed_alltime(con)
         day_streak = streak_mod.get_streak(con)
         progress = _xp_progress(con)
+        last_session = _last_session(con, source, source_prefix, pipeline_only)
     finally:
         con.close()
 
     _print_stats_block(s, days, header="📋 Practice report", day_streak=day_streak,
-                       progress=progress)
+                       progress=progress, last_session=last_session)
     _print_worst_items(worst, days, n)
     _print_most_missed(most_missed)
 
