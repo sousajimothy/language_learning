@@ -32,6 +32,12 @@ services:
     image: german-practice-api:latest
     restart: unless-stopped
     user: "${LL_UID:-1000}:${LL_GID:-1000}"
+    # OpenAI key and model settings for the Reader's word lookups (issue
+    # #44).  Optional: without it the Reader still marks words, and a lookup
+    # of a word that is not in the DB says the key is missing.
+    env_file:
+      - path: .env
+        required: false
     environment:
       GERMAN_PIPELINE_DB: /data/german.db
       TZ: ${LL_TZ:-Africa/Johannesburg}

@@ -213,7 +213,12 @@
       h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '🌳'),
       h('span', {}, h('b', {}, 'Word trees'), h('small', {}, 'Verb prefixes as trees · review and quiz')),
       h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
-    const links = [trees];
+    // Reader (issue #44): paste a text, tap words to translate and save them.
+    const readerLink = h('a', { class: 'module-link', href: 'reader/' },
+      h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '📖'),
+      h('span', {}, h('b', {}, 'Reader'), h('small', {}, 'Paste a German text · tap words to save them')),
+      h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
+    const links = [trees, readerLink];
     // Grammar explainers (issue #42): read, then practise.
     try {
       const list = await api('/explainers');

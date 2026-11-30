@@ -1,0 +1,118 @@
+/* Reader (issue #44). Uses the tokens of ../styles.css.
+ *
+ * Word marks never rely on colour alone:
+ *   new       tinted background + solid underline
+ *   learning  dotted underline
+ *   known     plain text
+ */
+
+.reader-intro h1 { font: 600 28px/1.2 var(--serif); margin: 4px 0 6px; }
+.reader-intro p { color: var(--ink-2); margin: 0 0 14px; }
+
+.paste {
+  width: 100%;
+  min-height: 42vh;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--line-2);
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 19px/1.55 var(--serif);
+  resize: vertical;
+}
+.paste:focus { outline: none; border-color: var(--sep); }
+.paste-actions { display: flex; gap: 10px; margin-top: 12px; }
+.paste-actions .btn.primary { flex: 1; }
+.privacy { font-size: 13px; color: var(--ink-3); margin: 12px 0 0; }
+
+/* ───────────── Reading view ───────────── */
+.read-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 12px;
+}
+.read-top .btn { min-height: 44px; }
+.legend {
+  display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 14px; padding: 0;
+  list-style: none; font-size: 14px; color: var(--ink-2);
+}
+.legend li { display: flex; align-items: center; gap: 6px; }
+
+.text {
+  font: 400 21px/1.95 var(--serif);
+  overflow-wrap: break-word;
+  padding: 20px 16px;
+}
+.text p { margin: 0 0 .9em; }
+.text p:last-child { margin-bottom: 0; }
+
+.w {
+  display: inline;
+  margin: 0;
+  padding: .08em .06em;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.w.new {
+  background: var(--new-bg);
+  text-decoration: underline solid var(--new) 2px;
+  text-underline-offset: .22em;
+}
+.w.learning {
+  text-decoration: underline dotted var(--warn) 2.5px;
+  text-underline-offset: .22em;
+}
+.w.known { }
+.w:focus-visible { outline: 2px solid var(--sep); outline-offset: 1px; }
+.w.sel { background: var(--sep-bg); box-shadow: 0 0 0 2px var(--sep); }
+.w.saved-now { animation: saved-pulse 1.2s ease-out 1; }
+@keyframes saved-pulse { 0% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--good) 45%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+
+/* Legend samples reuse the word styles. */
+.legend .w { cursor: default; padding: 0 .2em; }
+
+/* ───────────── Bottom sheet ───────────── */
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  max-height: 72vh; overflow-y: auto;
+  margin: 0 auto; max-width: 560px;
+  padding: 16px 18px calc(18px + env(safe-area-inset-bottom));
+  background: var(--card);
+  border: 1px solid var(--line-2); border-bottom: 0;
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -8px 30px rgb(0 0 0 / 18%);
+}
+.sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.sheet-word { font: 600 26px/1.2 var(--serif); margin: 0; overflow-wrap: anywhere; }
+.sheet-lemma { font: 400 18px var(--serif); color: var(--ink-2); margin: 2px 0 0; }
+.sheet .close-btn { flex: none; }
+.badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin: 10px 0 0; padding: 3px 10px; border-radius: 999px;
+  font-size: 13px; font-weight: 600; background: var(--bg-2); color: var(--ink-2);
+}
+.badge.new { background: var(--new-bg); color: var(--new); }
+.badge.learning { background: var(--warn-bg); color: var(--warn); }
+.badge.known { background: var(--good-bg); color: var(--good); }
+.meaning { font: 600 21px/1.3 var(--sans); margin: 12px 0 2px; }
+.meta { color: var(--ink-3); font-size: 14px; margin: 2px 0 0; }
+.ctx { margin: 12px 0 0; padding-top: 10px; border-top: 1px dashed var(--line-2); }
+.ctx .de { font: 400 18px/1.4 var(--serif); margin: 0; }
+.ctx .de mark { background: var(--sep-bg); color: inherit; border-radius: 3px; padding: 0 .1em; }
+.ctx .en { color: var(--ink-3); font-size: 14px; margin: 3px 0 0; }
+.sheet-actions { display: grid; gap: 10px; margin-top: 14px; }
+.saved-line {
+  margin: 12px 0 0; padding: 10px 12px; border-radius: 10px;
+  background: var(--good-bg); color: var(--ink); font-size: 15px;
+}
+.sheet .error { margin-top: 12px; }
+
+/* Room so the sheet never hides the last line of the text. */
+body.sheet-open main { padding-bottom: 50vh; }

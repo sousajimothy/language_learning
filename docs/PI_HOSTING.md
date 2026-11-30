@@ -11,7 +11,7 @@ The practice API and the phone app run all the time on a Raspberry Pi in Docker 
 | Streamlit admin + CLI | service `admin`, `127.0.0.1:8011` on the Pi only (issue #72) |
 | Files | `Dockerfile`, `Dockerfile.admin`, `compose.yaml`, `.dockerignore`, `requirements-api.txt`, `requirements-admin.txt` at the repo root |
 
-The API image holds only the engine (`german_pipeline/`) and the phone app (`phone_app/`); the admin image adds the Streamlit app (`app.py`, `pages/`, `ui_utils.py`, `src/`), `cli.py` and `word_trees/data.js`. Dependencies are pinned. No secrets and no database go into the images: `.dockerignore` is an allow-list, and the OpenAI key reaches the admin container only at run time.
+The API image holds only the engine (`german_pipeline/`) and the phone app (`phone_app/`); the admin image adds the Streamlit app (`app.py`, `pages/`, `ui_utils.py`, `src/`), `cli.py` and `word_trees/data.js`. Dependencies are pinned. No secrets and no database go into the images: `.dockerignore` is an allow-list, and the OpenAI key reaches the containers only at run time (from the optional `.env`).
 
 **Live since 2026-11-29 (issue #71):** the real DB was moved from the PC (final backup `output/backups/german_2026-11-29_20-18-37_before-pi-move.db` on the PC; answer and review counts matched on both sides). The PC no longer runs the API, its Tailscale Serve share is removed, and its `output/german.db` is a read-only archive. Files from the test runs before the move are in `~/language_learning-testcopy/` on both Pis and can be deleted.
 
@@ -55,7 +55,7 @@ All settings have defaults, so no `.env` is needed for the API. To change one, s
 | `LL_TZ` | `Africa/Johannesburg` | The learner's time zone ("today" in the daily plan and due dates) |
 | `GIT_COMMIT` | `unknown` | Commit shown by `/health` |
 
-The same `.env` also holds the admin app's OpenAI settings, as on the PC: `OPENAI_API_KEY` (needed only for Vocab Export enrichment, Chat Import, the AI agent and word-tree audio), optionally `OPENAI_MODEL`, `OPENAI_AGENT_MODEL`, `OPENAI_FAST_MODEL`, `CHAT_TUTOR_NAME`, `CHAT_MY_NAME`. Compose passes the whole file to the `admin` container only (`env_file`, optional). Create it yourself on the Pi with `chmod 600`; after changing it, run `docker compose up -d admin` to recreate the container. Without a key the app works and those pages say the key is missing.
+The same `.env` also holds the admin app's OpenAI settings, as on the PC: `OPENAI_API_KEY` (needed only for Vocab Export enrichment, Chat Import, the AI agent and word-tree audio), optionally `OPENAI_MODEL`, `OPENAI_AGENT_MODEL`, `OPENAI_FAST_MODEL`, `CHAT_TUTOR_NAME`, `CHAT_MY_NAME`. Compose passes the whole file to the `admin` container and, for the phone Reader's word lookups (issue #44), to the `api` container (`env_file`, optional in both). Create it yourself on the Pi with `chmod 600`; after changing it, run `docker compose up -d admin api` to recreate the containers. Without a key the app works and those pages say the key is missing; the Reader still marks words, only looking up a word that is not in the DB fails.
 
 ## Updating the Pi (one command from the PC)
 

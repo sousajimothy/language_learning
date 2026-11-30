@@ -84,7 +84,7 @@ All OpenAI calls go through `german_pipeline/llm.py`, which reads the model from
 | `OPENAI_API_KEY` | everything | required |
 | `OPENAI_MODEL` | Vocab Export enrichment, Chat Import sorting | `gpt-6-luna` |
 | `OPENAI_AGENT_MODEL` | AI Agent (tools + streaming) | `OPENAI_MODEL` |
-| `OPENAI_FAST_MODEL` | tiny jobs (conversation titles) | `OPENAI_MODEL` |
+| `OPENAI_FAST_MODEL` | tiny jobs (conversation titles, Reader word lookups) | `OPENAI_MODEL` |
 | `OPENAI_TTS_MODEL` | word-tree audio (`cli.py word-tree-audio`) | `gpt-4o-mini-tts` |
 | `OPENAI_TTS_VOICE` | voice for that audio | `marin` |
 
