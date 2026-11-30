@@ -39,13 +39,15 @@ Paste text copied from the Teams chat with my lecturer. The tool:
 
 Code: `german_pipeline/chat_import.py` holds the logic; `pages/9_Chat_Import.py` is the Streamlit page for now.
 
+After tuning it on real chats (#28), the same import comes to the phone app (#37, moved here from M3 on 2026-11-30).
+
 ### M2: One review system, stored in SQLite
 - Move spaced repetition (boxes, due dates, new words per day) into `storage.py`, with one review queue covering the 620+ vocab items and the word-tree verbs.
 - Word-tree answers are saved to `attempts`, so the Stats and Report pages and the agent can see them.
 - Practice moves from "weakest words first" to "due words, then weak ones".
 
 ### M3: API and phone app shell
-- FastAPI endpoints: today's queue, submit an answer, import, stats.
+- FastAPI endpoints: today's queue, submit an answer, stats. (Chat import on the phone moved to M1, #37.)
 - PWA: a daily session screen, streak plus streak freezes (earned for meeting the daily goal, used up automatically on a missed day), a daily goal, and the word trees as a module.
 - Set up access from the phone over Tailscale.
 
@@ -64,3 +66,4 @@ Code: `german_pipeline/chat_import.py` holds the logic; `pages/9_Chat_Import.py`
 - Phone access in the first version: home PC plus Tailscale. *Replaced on 2026-11-29 (epic #67):* the Raspberry Pi is the home of the app and of the database, backed up nightly to a second Pi; the PC no longer serves the app.
 - Chat input: paste copied text. Screenshots and Graph API sync aren't planned for now.
 - First milestone: smart chat import.
+- *2026-11-30:* Chat Import on the phone (#37) moved from M3 to M1, next to its blocker #28; M3 closes once the word trees are in the phone app (#36).
