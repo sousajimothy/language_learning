@@ -91,6 +91,17 @@
     return svg;
   }
 
+  // Daily streak (issue #11): the engine's own friendly line, never about a lost streak.
+  function streakLine(st) {
+    if (!st) return null;
+    const lit = st.current > 0;
+    return h('p', { class: `streak${lit ? ' lit' : ''}${st.practiced_today ? ' today' : ''}` },
+      h('span', { class: 'flame', 'aria-hidden': 'true' }, lit ? '🔥' : '🌱'),
+      lit ? h('b', { class: 'streak-n', 'aria-label': `${plural(st.current, 'day')} streak` },
+        String(st.current)) : null,
+      h('span', { class: 'streak-msg' }, st.message));
+  }
+
   // ───────────── Screens ─────────────
   function showError(message, retry) {
     show(h('div', { class: 'card' },
@@ -113,6 +124,7 @@
     const parts = [];
     parts.push(h('h1', { class: 'hello' }, greeting()));
     parts.push(h('p', { class: 'date' }, longDate(q.date)));
+    parts.push(streakLine(q.streak));
 
     parts.push(h('div', { class: 'ring-row' },
       ring(p.done_today, p.planned_today),
@@ -308,6 +320,7 @@
       h('p', { class: 'big' }, `${ok} / ${n}`),
       h('p', { class: 'muted' }, `correct${n - ok ? ` · ${plural(n - ok, 'word')} to see again soon` : ''}`),
     ];
+    if (q && q.streak) parts.push(streakLine(q.streak));
     const actions = [];
     if (q && q.plan.done_for_today) {
       parts.push(h('p', { class: 'note done' }, h('b', {}, 'Done for today. '),

@@ -60,6 +60,7 @@ from german_pipeline import drills
 from german_pipeline import grade as grade_module
 from german_pipeline import ingest_export
 from german_pipeline import storage
+from german_pipeline import streak as streak_mod
 
 app = typer.Typer(
     name="german-pipeline",
@@ -364,7 +365,20 @@ def _fmt_rate(rate: float) -> str:
     return f"{rate * 100:.0f}%"
 
 
-def _print_stats_block(s: dict, days: int, header: str = "📊 Practice stats") -> None:
+def _streak_value(st: "streak_mod.Streak") -> str:
+    """'7 days (longest 14)' for the stats block and the session summary."""
+    value = f"{st.current} day{'s' if st.current != 1 else ''}"
+    if st.alive_from_yesterday:
+        value += " (practise today to add one)"
+    elif st.longest > st.current:
+        value += f" (longest {st.longest})"
+    return value
+
+
+def _print_stats_block(
+    s: dict, days: int, header: str = "📊 Practice stats",
+    day_streak: "Optional[streak_mod.Streak]" = None,
+) -> None:
     """Render the summary metrics block shared by stats and report."""
     att = s["attempts_count"]
     nm  = s["near_miss_count"]
@@ -385,6 +399,7 @@ def _print_stats_block(s: dict, days: int, header: str = "📊 Practice stats") 
         f"   Near misses    : {nm}  {nm_note}\n"
         f"   Avg latency    : {avg_lat_str}\n"
         f"   Last attempt   : {_fmt_ts(s['last_seen'])}\n"
+        + (f"   Day streak     : {_streak_value(day_streak)}\n" if day_streak else "")
     )
 
 
@@ -1272,6 +1287,8 @@ def practice(
         rng = random.Random(seed)   # seed=None gives a non-deterministic RNG
         notes = f"  [mode={mode.value}]" if mode != PracticeMode.mixed else ""
         notes += f"  (seed={seed})" if seed is not None else ""
+        # Daily streak (issue #11): reads attempts only, never touches the RNG.
+        typer.echo(f"🔥 {streak_mod.message(streak_mod.get_streak(con))}")
         if extra:
             _practice_extra(con, n or 10, source, source_prefix, seed, mode,
                             allowed_types, rng, notes)
@@ -1524,6 +1541,8 @@ def _print_session_summary(con, res: _SessionResult) -> None:
         f"   Best streak    : {res.best_streak}  🔥\n"
         f"{_avg_response_line(res.correct_latencies)}"
     )
+    if res.answered:
+        typer.echo(f"🔥 {streak_mod.message(streak_mod.get_streak(con))}\n")
 
 
 @app.command("stats")
@@ -1578,10 +1597,11 @@ def stats(
             source_prefix=source_prefix,
             default_pipeline_only=pipeline_only,
         )
+        day_streak = streak_mod.get_streak(con)
     finally:
         con.close()
 
-    _print_stats_block(s, days)
+    _print_stats_block(s, days, day_streak=day_streak)
 
 
 @app.command("report")
@@ -1645,10 +1665,11 @@ def report(
             default_pipeline_only=pipeline_only,
         )
         most_missed = storage.query_most_missed_alltime(con)
+        day_streak = streak_mod.get_streak(con)
     finally:
         con.close()
 
-    _print_stats_block(s, days, header="📋 Practice report")
+    _print_stats_block(s, days, header="📋 Practice report", day_streak=day_streak)
     _print_worst_items(worst, days, n)
     _print_most_missed(most_missed)
 

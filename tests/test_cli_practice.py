@@ -198,3 +198,28 @@ def test_empty_plan_without_any_items(tmp_path):
     con.close()
     out = _run(path)
     assert "Nothing planned for today" in out and "--extra" in out
+
+
+# ---------------------------------------------------------------------------
+# Daily streak (issue #11)
+# ---------------------------------------------------------------------------
+
+def test_practice_shows_the_streak_before_the_first_question_and_after(db):
+    out = _run(db, "--n", "2")
+    first = out.index("🔥 Your first answer today starts your streak.")
+    assert first < out.index("Q1/")
+    assert "🔥 Day 1 of your streak. Nice start!" in out[out.index("Session complete"):]
+
+
+def test_streak_line_does_not_change_the_seeded_session(db):
+    q = _queue(db, seed=3)
+    _run(db, "--seed", "3")
+    assert [(a[1], a[2]) for a in _attempts(db)] == [(it["drill_type"], it["prompt"]) for it in q["items"]]
+
+
+def test_stats_and_report_include_the_day_streak(db):
+    _run(db, "--n", "1")
+    for cmd in ("stats", "report"):
+        r = CliRunner().invoke(app, [cmd, "--db", str(db), "--source-prefix", "pipeline:"])
+        assert r.exit_code == 0, r.output
+        assert "Day streak     : 1 day" in r.output

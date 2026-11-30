@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 import sqlite3
 import sys
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -180,6 +180,45 @@ def test_queue_filters(client):
 # ---------------------------------------------------------------------------
 # Answers
 # ---------------------------------------------------------------------------
+
+def test_queue_has_the_daily_streak(client, db):
+    s = client.get("/queue").json()["streak"]
+    assert s == {"current": 0, "longest": 0, "practiced_today": False, "last_day": None,
+                 "fresh_start": False, "welcome_back": False,
+                 "message": "Your first answer today starts your streak."}
+
+    # Practised yesterday (local day); today's first answer makes it 2 days.
+    yesterday = srs.today() - timedelta(days=1)
+    con = storage.connect(db)
+    noon = datetime.combine(yesterday, time(12)).astimezone().astimezone(timezone.utc)
+    con.execute("INSERT INTO attempts (vocab_id, drill_type, prompt, user_answer, is_correct, ts) "
+                "VALUES (1, 'en_to_de', 'dog', 'Hund', 1, ?)", (noon.isoformat(),))
+    con.commit()
+    con.close()
+    s = client.get("/queue").json()["streak"]
+    assert (s["current"], s["practiced_today"]) == (1, False)
+    assert s["message"] == "You practised yesterday — today’s practice makes it 2 days in a row."
+
+    client.post("/answers", json={"vocab_id": 3, "drill_type": "en_to_de",
+                                  "prompt": "Translate to German: house", "answer": "das Haus"})
+    s = client.get("/queue").json()["streak"]
+    assert (s["current"], s["longest"], s["practiced_today"]) == (2, 2, True)
+    assert s["last_day"] == srs.today().isoformat()
+
+
+def test_queue_streak_after_a_break_is_a_welcome_back(client, db):
+    con = storage.connect(db)
+    for back in (9, 8, 7):
+        day = datetime.combine(srs.today() - timedelta(days=back), time(12)).astimezone()
+        con.execute("INSERT INTO attempts (vocab_id, drill_type, prompt, user_answer, is_correct, ts) "
+                    "VALUES (1, 'en_to_de', 'dog', 'Hund', 1, ?)",
+                    (day.astimezone(timezone.utc).isoformat(),))
+    con.commit()
+    con.close()
+    s = client.get("/queue").json()["streak"]
+    assert (s["current"], s["longest"], s["welcome_back"]) == (0, 3, True)
+    assert s["message"] == "Welcome back — today starts a new streak. Longest so far: 3 days."
+
 
 def test_correct_answer_is_saved_and_moves_the_schedule(client, db):
     r = client.post("/answers", json={"vocab_id": 3, "drill_type": "en_to_de",

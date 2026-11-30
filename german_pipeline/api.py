@@ -17,6 +17,8 @@ Endpoints (JSON):
   plan is done, ``plan.done_for_today`` is true and ``items`` is empty;
   ``extra=true`` gives optional "keep going" items (ready and weak items,
   ``storage.select_practice_items``).  Answers are not included.
+  ``streak`` is the daily practice streak (issue #11, ``streak.get_streak``)
+  with a ready-to-show ``message``.
 * ``POST /answers`` — grade one answer, save it to ``attempts`` and update
   the review schedule (``grade.grade`` + ``storage.record_attempt``).  The
   reply has a feedback ``note`` for typos and umlaut/ß slips
@@ -61,7 +63,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from german_pipeline import daily, drills, grade, srs, storage
+from german_pipeline import daily, drills, grade, srs, storage, streak
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -122,12 +124,24 @@ class PlanInfo(BaseModel):
     warm_up: int = Field(description="Easy items at the start of the queue (welcome back).")
 
 
+class StreakInfo(BaseModel):
+    """Daily practice streak (issue #11): consecutive local days with an answer."""
+    current: int = Field(description="Days in a row, ending today (or yesterday if not yet today).")
+    longest: int = Field(description="Longest streak ever; kept when a new streak starts.")
+    practiced_today: bool
+    last_day: Optional[str] = Field(None, description="Most recent practice day (YYYY-MM-DD).")
+    fresh_start: bool = Field(description="This streak started after a break.")
+    welcome_back: bool = Field(description="Practised before, but not yesterday or today.")
+    message: str = Field(description="One friendly line to show (never about a lost streak).")
+
+
 class Queue(BaseModel):
     date: str
     count: int
     due_count: int
     extra: bool = Field(description="True for 'keep going' items beyond today's plan.")
     plan: PlanInfo
+    streak: StreakInfo
     items: list[QueueItem]
 
 
@@ -259,7 +273,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
         return Queue(date=plan.today.isoformat(), count=len(out),
                      due_count=sum(i.due for i in out), extra=extra,
-                     plan=PlanInfo(**plan.as_dict()), items=out)
+                     plan=PlanInfo(**plan.as_dict()),
+                     streak=StreakInfo(**streak.get_streak(con, today=plan.today).as_dict()),
+                     items=out)
 
     @app.post("/answers", response_model=AnswerOut)
     def answer(body: AnswerIn, con: sqlite3.Connection = Depends(get_con)) -> AnswerOut:
