@@ -7,14 +7,19 @@ as a navigation page.
 
 from __future__ import annotations
 
+import html
 import os
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import streamlit as st
 
-from german_pipeline import drills, storage
+from german_pipeline import drills, srs, storage
+from german_pipeline import goals as goals_mod
+from german_pipeline import streak as streak_mod
+from german_pipeline import xp as xp_mod
 
 # Default DB path: $GERMAN_PIPELINE_DB (set in the Pi's container, issue #72)
 # or output/german.db, as for the API and the CLI.
@@ -81,6 +86,68 @@ def fmt_rate(rate: float) -> str:
 def fmt_ts(ts: str | None) -> str:
     """Format an ISO timestamp as YYYY-MM-DD, or '—' if None."""
     return ts[:10] if ts else "—"
+
+
+# ---------------------------------------------------------------------------
+# Streak, XP, daily goal and streak freezes (issues #11, #12, #35, #81)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Engagement:
+    """Everything the pages show about streak, XP and the daily goal.
+
+    Same engine calls as ``GET /queue`` and ``cli.py goal``, so the numbers
+    match the phone app and the CLI.  All sources (the goal is per day).
+    """
+
+    streak: streak_mod.Streak
+    progress: xp_mod.Progress
+    goal: goals_mod.GoalStatus
+
+    @property
+    def freeze_text(self) -> str:
+        return streak_mod.freeze_message(self.streak)
+
+
+def load_engagement(con: sqlite3.Connection, *, today: date | None = None) -> Engagement:
+    """Streak, XP and today's goal.  Reads only (the DB must be migrated)."""
+    today = today or srs.today()
+    return Engagement(
+        streak=streak_mod.get_streak(con, today=today),
+        progress=xp_mod.get_progress(con, today=today),
+        goal=goals_mod.status(con, today=today),
+    )
+
+
+def fmt_xp(n: int) -> str:
+    """1840 -> '1 840' (same grouping as the CLI)."""
+    return f"{n:,}".replace(",", " ")
+
+
+def goal_text(g: goals_mod.GoalStatus) -> str:
+    """'Daily goal: 12 / 20 today' or 'Daily goal met: 20 / 20 today'."""
+    return f"Daily goal{' met' if g.met else ''}: {g.done} / {g.goal} today"
+
+
+def level_text(p: xp_mod.Progress) -> str:
+    """'Level 2 · 1 154 XP · 346 XP to Level 3'."""
+    return (f"Level {p.level} · {fmt_xp(p.total)} XP · "
+            f"{fmt_xp(p.to_next)} XP to Level {p.level + 1}")
+
+
+def engagement_note_html(e: Engagement) -> str:
+    """Three short lines: streak, daily goal with freezes, level.
+
+    Wording comes from the engine (``streak.message``, never about a lost
+    streak); no red, no counts of what was not done.
+    """
+    lines = [
+        f"🔥 {html.escape(streak_mod.message(e.streak))}",
+        f"🎯 <b>{html.escape(goal_text(e.goal))}</b> · 🧊 {html.escape(e.freeze_text)}",
+        f"🏅 {html.escape(level_text(e.progress))}"
+        + (f" · +{fmt_xp(e.progress.today)} XP today" if e.progress.today else ""),
+    ]
+    return "<br>".join(lines)
 
 
 # ---------------------------------------------------------------------------

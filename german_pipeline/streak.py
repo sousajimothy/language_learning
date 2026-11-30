@@ -194,6 +194,21 @@ def get_streak(con: sqlite3.Connection, *, today: Optional[date] = None) -> Stre
     return compute(practice_days(con), today or srs.today(), goal_days(con))
 
 
+def freeze_message(s: Streak) -> str:
+    """The freezes in store, or when the next one comes (no emoji).
+
+    '1 streak freeze (of 2), next after 2 more goal days' or
+    'a streak freeze after 3 more goal days'.  Shared by Streamlit and the CLI.
+    """
+    def goal_days(n: int) -> str:
+        return f"{n} more goal day{'s' if n != 1 else ''}"
+
+    if s.freezes:
+        have = f"{s.freezes} streak freeze{'s' if s.freezes != 1 else ''} (of {s.freeze_cap})"
+        return have if s.next_freeze_in is None else f"{have}, next after {goal_days(s.next_freeze_in)}"
+    return f"a streak freeze after {goal_days(s.next_freeze_in or 0)}"
+
+
 def message(s: Streak) -> str:
     """One friendly line about the streak (no emoji; callers add their own).
 
