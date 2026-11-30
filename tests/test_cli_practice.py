@@ -141,7 +141,8 @@ def test_mode_never_skips_a_planned_item(db):
     out = _run(db, "--mode", "cloze")
     asked = _attempts(db)
     assert len(asked) == 10                       # only item 20 has a cloze
-    assert sum(a[1] == "cloze" for a in asked) == 1
+    # ... and it is a split separable verb, so it gets the sep_verb drill (#38).
+    assert sum(a[1] in ("cloze", "sep_verb") for a in asked) == 1
     assert "[mode=cloze]" in out
 
 

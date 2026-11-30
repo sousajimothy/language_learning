@@ -65,6 +65,7 @@ from german_pipeline import xp as xp_mod
 from german_pipeline import goals as goals_mod
 from german_pipeline import srs as srs_mod
 from german_pipeline import sessions as sessions_mod
+from german_pipeline import sep_verbs as sep_verbs_mod
 
 app = typer.Typer(
     name="german-pipeline",
@@ -138,7 +139,7 @@ _MODE_ALLOWED_TYPES: dict[PracticeMode, set[str] | None] = {
     PracticeMode.mixed:    None,
     PracticeMode.translate: {"en_to_de"},
     PracticeMode.articles:  {"article", "mcq_article"},
-    PracticeMode.cloze:     {"cloze"},
+    PracticeMode.cloze:     {"cloze", "sep_verb"},
     PracticeMode.mcq:       {"mcq_en_to_de", "mcq_article"},
 }
 
@@ -1493,6 +1494,9 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
         typer.echo(f"Q{q_num}/{display_n}  [{drill_type}]{new_note}")
         if drill_type == "cloze":
             typer.echo(f"  Fill in the blank: {prompt}")
+        elif drill_type == "sep_verb":
+            typer.echo(f"  {sep_verbs_mod.INSTRUCTION}")
+            typer.echo(f"  {prompt}")
         elif drill_type in ("mcq_en_to_de", "mcq_article"):
             typer.echo(f"  {prompt}")
             for _i, _choice in enumerate(choices):    # choices is not None here

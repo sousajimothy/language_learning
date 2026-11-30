@@ -28,7 +28,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import daily, drills, goals, latency, sessions, srs, storage, streak, xp
+from german_pipeline import daily, drills, goals, latency, sep_verbs, sessions, srs, storage, streak, xp
 from german_pipeline import grade as grade_module
 from ui_utils import (
     MODE_ALLOWED_TYPES,
@@ -53,13 +53,14 @@ DRILL_LABELS: dict[str, tuple[str, str]] = {
     "mcq_en_to_de":  ("MCQ",        "#DD6B20"),
     "mcq_article":   ("MCQ",        "#DD6B20"),
     "cloze":         ("Cloze",      "#38B2AC"),
+    "sep_verb":      ("Verb",       "#2F855A"),
 }
 
 MODE_META: dict[str, tuple[str, str, str]] = {
     "mixed":     ("🎲", "Mixed",       "All drill types — keeps sessions varied"),
     "translate": ("🔄", "Translate",   "English → German free-text input"),
     "articles":  ("🗂️", "Articles",    "der / die / das recall"),
-    "cloze":     ("✏️", "Cloze",       "Fill in the blank in a sentence"),
+    "cloze":     ("✏️", "Cloze",       "Fill in the blank in a sentence (incl. separable verbs)"),
     "mcq":       ("🔤", "MCQ",         "Pick the correct answer from four options"),
 }
 
@@ -660,13 +661,15 @@ elif phase == "question":
         st.markdown(_drill_badge_html(drill_type, bool(current.get("new"))),
                     unsafe_allow_html=True)
 
-        if drill_type == "cloze":
+        if drill_type in ("cloze", "sep_verb"):
             st.markdown(
                 '<div style="font-size:0.75rem;color:color-mix(in srgb, var(--text-color) 35%, transparent);'
                 'text-transform:uppercase;letter-spacing:0.07em;margin-bottom:0.5rem;">'
-                'Fill in the blank</div>',
+                f'{"Fill in the verb" if drill_type == "sep_verb" else "Fill in the blank"}</div>',
                 unsafe_allow_html=True,
             )
+        if drill_type == "sep_verb":
+            st.caption(sep_verbs.INSTRUCTION)
         st.markdown(
             f'<div class="question-prompt">{prompt}</div>',
             unsafe_allow_html=True,

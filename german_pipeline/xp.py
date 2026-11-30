@@ -21,6 +21,7 @@ types of an older version; they map to today's drills as follows:
 drill type          ×      why
 ==================  =====  ===============================================
 ``cloze``           1.5    recall a word inside a sentence (hardest)
+``sep_verb``        1.5    type a (separable) verb in its sentence (#38)
 ``article``         1.2    type der/die/das from memory
 ``en_to_de``        1.0    type the German word
 ``mcq_en_to_de``    1.0    multiple choice
@@ -54,6 +55,7 @@ NEAR_MISS_XP: int = 5
 #: Difficulty multiplier per drill type; anything else counts 1.0.
 MULTIPLIER: dict[str, float] = {
     "cloze": 1.5,
+    "sep_verb": 1.5,
     "article": 1.2,
     "en_to_de": 1.0,
     "mcq_en_to_de": 1.0,
