@@ -200,7 +200,12 @@
     } else {
       parts.push(h('p', { class: 'note' }, 'Nothing to practise right now. Import some words on the PC first.'));
     }
-    show(h('div', { class: 'card' }, parts));
+    // Word trees (issue #36): diagrams, cards, review and quiz, saved in the same schedule.
+    const trees = h('a', { class: 'module-link', href: 'trees/' },
+      h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '🌳'),
+      h('span', {}, h('b', {}, 'Word trees'), h('small', {}, 'Verb prefixes as trees · review and quiz')),
+      h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
+    show(h('div', { class: 'card' }, parts), trees);
   }
 
   async function keepGoing() {

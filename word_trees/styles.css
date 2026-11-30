@@ -505,6 +505,27 @@ mark { background: color-mix(in srgb, var(--accent) 16%, transparent); color: in
   .foot { display: none; }
   .crumbs .pager .lbl { display: none; }
 }
+/* Progress panel and phone-app mode (issue #36) */
+.sync-panel { margin: 40px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
+.sync-text { color: var(--ink-2); max-width: 64ch; margin: 0 0 12px; }
+.sync-note { padding: 12px 14px; border-radius: 12px; margin: 0 0 12px; background: var(--bg-2); border: 1px solid var(--line-2); color: var(--ink-2); max-width: 64ch; }
+.sync-note p { margin: 0 0 8px; }
+.sync-note .btn { margin: 6px 6px 0 0; }
+.sync-file { margin: 0 0 8px; }
+.sync-file label { cursor: pointer; }
+.sync-done { color: var(--sep); font-weight: 600; }
+.sync-error { color: var(--accent); }
+.brand.back-today { gap: 1px; }
+.back-arrow { font: normal 600 22px/1 var(--sans); color: var(--sep); }
+@media (max-width: 400px) {
+  .topnav a { padding: 6px 5px; }
+}
+.wt-toast {
+  position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  max-width: min(92vw, 520px); padding: 10px 14px; border-radius: 12px; z-index: 50;
+  background: var(--ink); color: var(--bg); font-size: 14px; box-shadow: 0 6px 24px rgb(0 0 0 / 25%);
+}
+.wt-toast[hidden] { display: none; }
 @media print {
   :root, :root[data-theme="dark"], :root:not([data-theme="light"]) {
     --bg: #fff; --bg-2: #f3f0ea; --card: #fff;

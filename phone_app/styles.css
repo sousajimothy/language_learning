@@ -184,6 +184,16 @@ main {
   margin-left: 8px; padding: 1px 8px; border-radius: 999px;
   background: var(--new-bg); color: var(--new); font-size: 13px; font-weight: 600;
 }
+/* Word trees link on the home screen (#36) */
+.module-link {
+  display: flex; align-items: center; gap: 14px; margin-top: 14px;
+  padding: 14px 16px; border-radius: 16px; text-decoration: none;
+  background: var(--card); border: 1px solid var(--line-2); box-shadow: var(--shadow);
+}
+.module-link b { display: block; font: 600 18px var(--serif); }
+.module-link small { display: block; color: var(--ink-3); font-size: 13px; }
+.module-icon { font-size: 26px; line-height: 1; }
+.module-go { margin-left: auto; color: var(--ink-3); font-size: 20px; }
 .delta { margin: 2px 0 0; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .delta.up { color: var(--good); }
 .xp-session { margin: 4px 0 0; font-weight: 600; color: var(--new); }

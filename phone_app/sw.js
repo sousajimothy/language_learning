@@ -4,8 +4,13 @@
  * change on the PC shows up straight away), the cache when offline.  API
  * calls (/queue, /answers) are never cached; answers must reach the DB.
  * Bump VERSION when the list of shell files changes.
+ *
+ * The word trees (issue #36) live under /app/trees/ and are cached the same
+ * way as they are opened.  Files are revalidated with the server on every
+ * load (cache: 'no-cache'), so the browser's HTTP cache can't keep serving
+ * an old app.js after a deploy.
  */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = `phone-shell-${VERSION}`;
 const SHELL = [
   './', 'index.html', 'app.js', 'styles.css', 'manifest.json',
@@ -33,8 +38,10 @@ self.addEventListener('fetch', (event) => {
   const scope = new URL(self.registration.scope);
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;  // API, fonts
 
+  // A navigation request can't be copied with options; it is revalidated anyway.
+  const fresh = req.mode === 'navigate' ? req : new Request(req, { cache: 'no-cache' });
   event.respondWith(
-    fetch(req)
+    fetch(fresh)
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
