@@ -19,13 +19,17 @@ Endpoints (JSON):
   ``storage.select_practice_items``).  Answers are not included.
   ``streak`` is the daily practice streak (issue #11, ``streak.get_streak``)
   with a ready-to-show ``message``.  ``xp`` is the total XP, level and XP
-  earned today (issue #12, ``xp.get_progress``).
+  earned today (issue #12, ``xp.get_progress``).  ``goal`` is today's daily
+  goal and progress (issue #35, ``goals.status``); the streak block carries
+  the streak freezes.
 * ``POST /answers`` — grade one answer, save it to ``attempts`` and update
   the review schedule (``grade.grade`` + ``storage.record_attempt``).  The
   reply has a feedback ``note`` for typos and umlaut/ß slips
   (``grade.feedback_note``) and an example sentence for the item, plus the
   ``xp`` the answer earned, the new total and level, and ``level_up`` when
-  it crossed a level threshold.
+  it crossed a level threshold, and ``goal``: progress towards today's goal,
+  ``just_met`` when this answer met it and ``freeze_earned`` when that
+  earned a streak freeze.
 * ``GET  /app/``    — the phone web app (PWA, issue #33): static files from
   ``phone_app/`` (app shell, manifest, service worker).  ``/`` redirects
   there.  All learning logic stays in the engine; the app only shows the
@@ -66,7 +70,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from german_pipeline import daily, drills, grade, srs, storage, streak, xp
+from german_pipeline import daily, drills, goals, grade, srs, storage, streak, xp
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -134,8 +138,34 @@ class StreakInfo(BaseModel):
     practiced_today: bool
     last_day: Optional[str] = Field(None, description="Most recent practice day (YYYY-MM-DD).")
     fresh_start: bool = Field(description="This streak started after a break.")
-    welcome_back: bool = Field(description="Practised before, but not yesterday or today.")
+    welcome_back: bool = Field(description="Practised before, but the streak no longer runs.")
+    freezes: int = Field(description="Streak freezes in store (issue #35).")
+    freeze_cap: int = Field(description="Most freezes kept in store.")
+    goal_run: int = Field(description="Days in a row the daily goal was met.")
+    next_freeze_in: Optional[int] = Field(
+        None, description="Goal days still needed for the next freeze; null when the store is full.")
+    frozen_days: list[str] = Field(description="Days in the current streak a freeze covered.")
+    freeze_earned_today: bool
     message: str = Field(description="One friendly line to show (never about a lost streak).")
+
+
+class GoalInfo(BaseModel):
+    """Today's daily goal (issue #35): the daily_review_goal setting, or the
+    whole plan when it is smaller.  Counts items answered today, all sources."""
+    date: str
+    goal: int
+    done: int
+    met: bool
+
+
+class AnswerGoal(BaseModel):
+    """The daily goal after this answer (issue #35)."""
+    goal: int
+    done: int
+    met: bool
+    just_met: bool = Field(description="This answer met today's goal.")
+    freeze_earned: bool = Field(description="Meeting the goal earned a streak freeze.")
+    freezes: int = Field(description="Streak freezes in store now.")
 
 
 class XpInfo(BaseModel):
@@ -165,6 +195,7 @@ class Queue(BaseModel):
     plan: PlanInfo
     streak: StreakInfo
     xp: XpInfo
+    goal: GoalInfo
     items: list[QueueItem]
 
 
@@ -192,6 +223,7 @@ class AnswerOut(BaseModel):
     example: Optional[Example] = Field(None, description="Example sentence for the item, if any.")
     review: ReviewInfo
     xp: AnswerXp
+    goal: AnswerGoal
 
 
 # ---------------------------------------------------------------------------
@@ -300,6 +332,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                      plan=PlanInfo(**plan.as_dict()),
                      streak=StreakInfo(**streak.get_streak(con, today=plan.today).as_dict()),
                      xp=XpInfo(**xp.get_progress(con, today=plan.today).as_dict()),
+                     goal=GoalInfo(**goals.status(
+                         con, today=plan.today,
+                         # The goal covers all sources: reuse the plan only when unfiltered.
+                         plan=plan if source is None and source_prefix is None else None,
+                     ).as_dict()),
                      items=out)
 
     @app.post("/answers", response_model=AnswerOut)
@@ -321,13 +358,18 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         else:
             correct, tags, similarity = grade.grade(body.drill_type, gold, user_answer)
 
+        today = srs.today()
+        goal_met_before = goals.met_on(con, today)
         state = storage.record_attempt(
             con, vocab_id=body.vocab_id, drill_type=body.drill_type, prompt=body.prompt,
             user_answer=user_answer, is_correct=correct, error_tags=tags,
-            latency_ms=body.latency_ms,
+            latency_ms=body.latency_ms, on=today,
         )
         earned = xp.attempt_xp(body.drill_type, correct, tags)
         total = xp.total_xp(con)
+        goal = goals.status(con, today=today)
+        just_met = not goal_met_before and goals.met_on(con, today)
+        st = streak.get_streak(con, today=today)
         return AnswerOut(
             vocab_id=body.vocab_id, drill_type=body.drill_type, correct=correct,
             expected=gold, error_tags=tags, similarity=similarity,
@@ -337,6 +379,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                               label=srs.next_review_label(state.box, state.due_date)),
             xp=AnswerXp(earned=earned, bonus=xp.has_bonus(body.drill_type), total=total,
                         level=xp.level_for(total), level_up=xp.level_up(total - earned, total)),
+            goal=AnswerGoal(goal=goal.goal, done=goal.done, met=goal.met, just_met=just_met,
+                            freeze_earned=just_met and st.freeze_earned_today,
+                            freezes=st.freezes),
         )
 
     if PHONE_APP_DIR.is_dir():

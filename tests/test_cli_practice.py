@@ -258,3 +258,49 @@ def test_stats_include_total_xp_and_level(db):
     r = CliRunner().invoke(app, ["stats", "--db", str(db), "--source-prefix", "pipeline:"])
     assert r.exit_code == 0, r.output
     assert "Total XP       : 0  (Level 1, 500 to Level 2)" in r.output
+
+
+# ---------------------------------------------------------------------------
+# Daily goal and streak freezes (issue #35)
+# ---------------------------------------------------------------------------
+
+def test_practice_shows_the_goal_and_says_when_it_is_reached(db):
+    out = _run(db)
+    # Today's plan (10 items) is below the default goal of 20, so it is the goal.
+    assert "🎯 Daily goal: 0/10 today · 🧊 a streak freeze after 3 more goal days" in out
+    assert out.index("🎯 Daily goal: 0/10") < out.index("Q1/")
+    assert out.count("🎯 Daily goal reached!") == 1
+    assert out.index("🎯 Daily goal reached!") > out.index("Q10/10")
+    assert "Daily goal     : 10/10 today ✓" in out
+    assert "You earned a streak freeze" not in out             # first goal day: no freeze yet
+
+
+def test_goal_command_shows_and_sets_the_daily_goal(db):
+    r = CliRunner().invoke(app, ["goal", "--db", str(db)])
+    assert r.exit_code == 0, r.output
+    assert "🎯 Daily goal: 0/10 today" in r.output
+    r = CliRunner().invoke(app, ["goal", "6", "--db", str(db)])
+    assert r.exit_code == 0, r.output
+    assert "✅ Daily goal set to 6." in r.output and "🎯 Daily goal: 0/6 today" in r.output
+    con = storage.connect(db)
+    try:
+        assert daily.get_settings(con).goal == 6
+    finally:
+        con.close()
+    out = _run(db, "--n", "6")
+    assert "🎯 Daily goal reached!" in out
+
+
+def test_freeze_earned_on_the_third_goal_day_and_shown_in_stats(db):
+    con = storage.connect(db)
+    for back in (2, 1):
+        day = srs.today() - timedelta(days=back)
+        con.execute("INSERT INTO goal_days (day, goal, done) VALUES (?, 10, 10)", (day.isoformat(),))
+        con.execute("INSERT INTO attempts (vocab_id, drill_type, prompt, is_correct, ts) "
+                    "VALUES (1, 'en_to_de', 'p', 1, ?)", (f"{day.isoformat()}T10:00:00+00:00",))
+    con.commit()
+    con.close()
+    out = _run(db)
+    assert "🧊 You earned a streak freeze (1 of 2)." in out
+    r = CliRunner().invoke(app, ["stats", "--db", str(db), "--source-prefix", "pipeline:"])
+    assert "Streak freezes : 1 streak freeze (of 2), next after 3 more goal days" in r.output

@@ -16,7 +16,7 @@
   };
   const UMLAUT_KEYS = ['ä', 'ö', 'ü', 'ß'];
 
-  const S = { items: [], i: 0, results: [], extra: false, busy: false, shownAt: 0 };
+  const S = { items: [], i: 0, results: [], extra: false, busy: false, shownAt: 0, goal: null };
 
   // ───────────── Helpers ─────────────
   function h(tag, props, ...kids) {
@@ -122,6 +122,24 @@
         x.today ? ` · +${fmtXp(x.today)} today` : ''));
   }
 
+  // Daily goal and streak freezes (issue #35).
+  function freezeText(st) {
+    if (!st) return null;
+    if (st.freezes) return `🧊 ${plural(st.freezes, 'streak freeze')}`;
+    if (st.next_freeze_in) return `🧊 a streak freeze after ${plural(st.next_freeze_in, 'more goal day')}`;
+    return null;
+  }
+
+  function goalLine(g, st) {
+    if (!g) return null;
+    const freeze = freezeText(st);
+    return h('p', { class: `goal-line${g.met ? ' met' : ''}` },
+      h('span', { class: 'goal-main' },
+        g.met ? '🎯 Daily goal met ' : '🎯 Daily goal ',
+        h('b', {}, `${g.done} / ${g.goal}`)),
+      freeze ? h('span', { class: 'goal-freeze' }, freeze) : null);
+  }
+
   // ───────────── Screens ─────────────
   function showError(message, retry) {
     show(h('div', { class: 'card' },
@@ -145,6 +163,7 @@
     parts.push(h('h1', { class: 'hello' }, greeting()));
     parts.push(h('p', { class: 'date' }, longDate(q.date)));
     parts.push(streakLine(q.streak));
+    parts.push(goalLine(q.goal, q.streak));
     parts.push(levelRow(q.xp));
 
     parts.push(h('div', { class: 'ring-row' },
@@ -172,7 +191,7 @@
       if (p.new_left) chips.push(h('li', { class: 'chip new' }, `${p.new_left} new`));
       parts.push(h('ul', { class: 'chips', 'aria-label': 'Today’s plan' }, chips));
       parts.push(h('button', { class: 'btn primary block', type: 'button', autofocus: true,
-        onclick: () => start(q.items, false) },
+        onclick: () => start(q.items, false, q.goal) },
         p.done_today ? `Continue · ${q.count} left` : `Start · ${plural(q.count, 'item')}`));
     } else {
       parts.push(h('p', { class: 'note' }, 'Nothing to practise right now. Import some words on the PC first.'));
@@ -189,11 +208,11 @@
       return showError(e.message, keepGoing);
     }
     if (!q.count) return home();
-    start(q.items, true);
+    start(q.items, true, q.goal);
   }
 
-  function start(items, extra) {
-    Object.assign(S, { items, i: 0, results: [], extra, busy: false });
+  function start(items, extra, goal) {
+    Object.assign(S, { items, i: 0, results: [], extra, busy: false, goal: goal || null });
     question();
   }
 
@@ -207,6 +226,9 @@
         'aria-valuenow': String(S.i) },
         h('span', { style: `width:${(S.i / n) * 100}%` })),
       h('span', { class: 'count' }, `${Math.min(S.i + 1, n)} / ${n}`),
+      S.goal ? h('span', { class: `goal-pill${S.goal.met ? ' met' : ''}`,
+        title: 'Daily goal', 'aria-label': `Daily goal ${S.goal.done} of ${S.goal.goal}` },
+        `🎯 ${S.goal.done}/${S.goal.goal}`) : null,
     );
   }
 
@@ -289,6 +311,14 @@
       return;
     }
     S.results.push(res);
+    if (res.goal) {
+      S.goal = { goal: res.goal.goal, done: res.goal.done, met: res.goal.met };
+      const pill = app.querySelector('.goal-pill');
+      if (pill) {
+        pill.textContent = `🎯 ${S.goal.done}/${S.goal.goal}`;
+        pill.classList.toggle('met', S.goal.met);
+      }
+    }
     feedback(it, answer, res, slot);
   }
 
@@ -312,6 +342,9 @@
         res.xp && res.xp.earned ? h('span', { class: 'xp-gain' }, `+${res.xp.earned} XP`) : null),
       res.xp && res.xp.level_up ? h('p', { class: 'level-up' },
         `🎉 Level up! You reached Level ${res.xp.level_up}.`) : null,
+      res.goal && res.goal.just_met ? h('p', { class: 'goal-up' },
+        '🎯 Daily goal reached!',
+        res.goal.freeze_earned ? ' 🧊 You earned a streak freeze.' : '') : null,
       h('p', { class: 'expected', lang: 'de' }, res.expected),
       !res.correct && !isMcq
         ? h('p', { class: 'yours' }, answer.trim() ? ['You wrote: ', h('s', { lang: 'de' }, answer.trim())] : 'No answer given.')
@@ -346,9 +379,10 @@
     ];
     const earned = S.results.reduce((sum, r) => sum + ((r.xp && r.xp.earned) || 0), 0);
     const levelUp = Math.max(0, ...S.results.map((r) => (r.xp && r.xp.level_up) || 0));
-    parts.push(h('p', { class: 'xp-session' }, `+${fmtXp(earned)} XP this session`));
+    if (earned) parts.push(h('p', { class: 'xp-session' }, `+${fmtXp(earned)} XP this session`));
     if (levelUp) parts.push(h('p', { class: 'level-up' }, `🎉 Level up! You reached Level ${levelUp}.`));
     if (q && q.streak) parts.push(streakLine(q.streak));
+    if (q && q.goal) parts.push(goalLine(q.goal, q.streak));
     if (q && q.xp) parts.push(levelRow(q.xp));
     const actions = [];
     if (q && q.plan.done_for_today) {
@@ -358,7 +392,7 @@
         `Keep going (${EXTRA_N} more)`));
     } else if (q && q.count) {
       actions.push(h('button', { class: 'btn primary block', type: 'button',
-        onclick: () => start(q.items, false) }, `Continue today’s plan · ${q.count} left`));
+        onclick: () => start(q.items, false, q.goal) }, `Continue today’s plan · ${q.count} left`));
     }
     actions.push(h('button', { class: 'btn block', type: 'button', onclick: home }, 'Back to today'));
     show(h('div', { class: 'card center' }, parts, h('div', { class: 'stack' }, actions)));

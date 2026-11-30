@@ -200,17 +200,28 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 """
 
+# Local days on which the daily goal was met (german_pipeline.goals, #35).
+# The streak replays these to earn and use streak freezes (streak.py).
+_DDL_GOAL_DAYS = """
+CREATE TABLE IF NOT EXISTS goal_days (
+    day     TEXT PRIMARY KEY,         -- local 'YYYY-MM-DD'
+    goal    INTEGER NOT NULL,         -- that day's goal
+    done    INTEGER NOT NULL,         -- items answered when it was met
+    met_at  TEXT                      -- UTC ISO; NULL when backfilled
+);
+"""
+
 _ALL_DDL = [
     _DDL_VOCAB_ITEMS, _DDL_EXAMPLES, _DDL_ATTEMPTS,
     _DDL_IMPORTS, _DDL_IMPORTS_IDX_HASH, _DDL_IMPORTS_IDX_PATH,
     _DDL_CONVERSATIONS, _DDL_CHAT_MESSAGES,
     _DDL_CHAT_MESSAGES_IDX, _DDL_CHAT_UPDATE_TRIGGER,
-    _DDL_REVIEW_STATE, _DDL_REVIEW_STATE_IDX_DUE, DDL_SETTINGS,
+    _DDL_REVIEW_STATE, _DDL_REVIEW_STATE_IDX_DUE, DDL_SETTINGS, _DDL_GOAL_DAYS,
 ]
 
 #: Schema version stored in ``PRAGMA user_version``.  Bump it and add a step
 #: to ``_migrate`` when existing DBs need data changes, not just new tables.
-SCHEMA_VERSION: int = 3
+SCHEMA_VERSION: int = 4
 
 #: Seconds a connection waits for a lock held by another process before
 #: "database is locked".  On the Pi the API (phone) and Streamlit (admin)
@@ -273,6 +284,12 @@ def _migrate(con: sqlite3.Connection) -> None:
         _add_column_if_missing(con, "attempts", "xp", "INTEGER NOT NULL DEFAULT 0")
         xp.backfill(con)
         version = 3
+    if version < 4:
+        # v4 (#35): goal_days (created above).  Mark past days that met the
+        # daily goal so earlier practice counts towards streak freezes.
+        from german_pipeline import goals   # goals -> daily -> storage
+        goals.backfill(con)
+        version = 4
     con.execute(f"PRAGMA user_version = {int(version)}")
 
 
@@ -318,6 +335,9 @@ def record_attempt(
         state = srs.record_answer(
             con, vocab_id, bool(is_correct), on=on, latency_ms=latency_ms,
         )
+        # Daily goal (#35): store the day once this answer meets its goal.
+        from german_pipeline import goals   # goals -> daily -> storage
+        goals.record_progress(con, today=on)
         con.commit()
     except Exception:
         con.rollback()

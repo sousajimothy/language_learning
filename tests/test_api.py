@@ -184,7 +184,9 @@ def test_queue_filters(client):
 def test_queue_has_the_daily_streak(client, db):
     s = client.get("/queue").json()["streak"]
     assert s == {"current": 0, "longest": 0, "practiced_today": False, "last_day": None,
-                 "fresh_start": False, "welcome_back": False,
+                 "fresh_start": False, "welcome_back": False, "freezes": 0, "freeze_cap": 2,
+                 "goal_run": 0, "next_freeze_in": 3, "frozen_days": [],
+                 "freeze_earned_today": False,
                  "message": "Your first answer today starts your streak."}
 
     # Practised yesterday (local day); today's first answer makes it 2 days.
@@ -480,3 +482,58 @@ def test_answer_reports_a_level_up(client, db):
     nxt = client.post("/answers", json={"vocab_id": 3, "drill_type": "en_to_de",
                                         "prompt": "Translate to German: house", "answer": "das Haus"}).json()
     assert nxt["xp"]["level_up"] is None
+
+
+# ---------------------------------------------------------------------------
+# Daily goal and streak freezes (issue #35)
+# ---------------------------------------------------------------------------
+
+def _post(client, it, answer="wrong"):
+    r = client.post("/answers", json={"vocab_id": it["vocab_id"], "drill_type": it["drill_type"],
+                                      "prompt": it["prompt"], "answer": answer})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_queue_has_todays_goal_from_the_daily_goal_setting(client, db):
+    g = client.get("/queue").json()["goal"]
+    # Today's plan has 10 items, below the default goal of 20: the plan is the goal.
+    assert g == {"date": srs.today().isoformat(), "goal": 10, "done": 0, "met": False}
+    con = storage.connect(db)
+    daily.set_settings(con, goal=5)
+    con.close()
+    assert client.get("/queue").json()["goal"]["goal"] == 5
+
+
+def test_answers_report_goal_progress_and_the_moment_it_is_met(client, db):
+    con = storage.connect(db)
+    daily.set_settings(con, goal=5)
+    con.close()
+    items = client.get("/queue").json()["items"]
+    outs = [_post(client, it) for it in items[:6]]            # wrong answers count too
+    assert [o["goal"]["done"] for o in outs] == [1, 2, 3, 4, 5, 6]
+    assert [o["goal"]["just_met"] for o in outs] == [False, False, False, False, True, False]
+    assert outs[4]["goal"]["met"] and not outs[4]["goal"]["freeze_earned"]   # first goal day
+    assert _rows(db, "SELECT goal, done FROM goal_days") == [(5, 5)]
+    q = client.get("/queue").json()
+    assert q["goal"]["met"] is True and q["streak"]["goal_run"] == 1
+    assert q["streak"]["next_freeze_in"] == 2
+
+
+def test_meeting_the_goal_a_third_day_in_a_row_earns_a_freeze(client, db):
+    con = storage.connect(db)
+    daily.set_settings(con, goal=5)
+    for back in (2, 1):
+        day = srs.today() - timedelta(days=back)
+        con.execute("INSERT INTO goal_days (day, goal, done) VALUES (?, 5, 5)", (day.isoformat(),))
+        noon = datetime.combine(day, time(12)).astimezone().astimezone(timezone.utc)
+        con.execute("INSERT INTO attempts (vocab_id, drill_type, prompt, is_correct, ts) "
+                    "VALUES (1, 'en_to_de', 'p', 1, ?)", (noon.isoformat(),))
+    con.commit()
+    con.close()
+    items = client.get("/queue").json()["items"]
+    outs = [_post(client, it) for it in items[:5]]
+    assert outs[-1]["goal"] == {"goal": 5, "done": 5, "met": True, "just_met": True,
+                                "freeze_earned": True, "freezes": 1}
+    s = client.get("/queue").json()["streak"]
+    assert (s["current"], s["freezes"], s["goal_run"], s["freeze_earned_today"]) == (3, 1, 3, True)
