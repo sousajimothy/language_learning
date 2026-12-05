@@ -56,6 +56,9 @@ Endpoints (JSON):
   becomes a review item the first time it is answered, then comes back in
   ``/queue`` like any other item).  The explainer page itself is
   ``GET /app/explainers/{slug}``.
+* ``GET /grammar?language=de`` — the Grammar hub (issue #104): the
+  language's topics (explainers) by level (A1 to B2, empty ones too) and
+  group, with progress per topic and per level.
 * ``/reader/*`` — Reader v1 (issue #44, ``german_pipeline.reader``):
   ``POST /reader/analyse`` (a pasted text split into tokens and sentences,
   each word marked ``new`` / ``learning`` / ``known`` against the DB; reads
@@ -357,14 +360,44 @@ class LanguageInfo(BaseModel):
 
 
 class ExplainerInfo(BaseModel):
-    """One grammar explainer (issue #42)."""
+    """One grammar explainer (issue #42), a topic of the Grammar hub (#104)."""
     slug: str
     title: str
     summary: str
     url: str = Field(description="The explainer page, e.g. '/app/explainers/konjunktiv-ii'.")
+    language: str
+    level: str = Field(description="A1, A2, B1 or B2.")
+    group: str = Field(description="Hub group within the level, e.g. 'Verbs'.")
     exercises: int
     practised: int = Field(description="Exercises answered at least once (now review items).")
+    known: int = Field(description="Practised exercises at the 'known' box or above.")
     due: int = Field(description="Practised exercises due for review today.")
+
+
+class GrammarGroup(BaseModel):
+    name: str
+    topics: list[ExplainerInfo]
+
+
+class GrammarLevel(BaseModel):
+    level: str
+    topics: int = Field(description="0: the level is still to come.")
+    exercises: int
+    practised: int
+    known: int
+    due: int
+    groups: list[GrammarGroup]
+
+
+class GrammarHub(BaseModel):
+    """The Grammar hub of one language (issue #104)."""
+    language: str
+    topics: int
+    exercises: int
+    practised: int
+    known: int
+    due: int
+    levels: list[GrammarLevel] = Field(description="Every level, A1 to B2, in order.")
 
 
 class ExerciseItem(BaseModel):
@@ -737,11 +770,31 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         return [LanguageInfo(**p.public()) for p in languages.all_profiles()]
 
     @app.get("/explainers", response_model=list[ExplainerInfo])
-    def explainer_list(con: sqlite3.Connection = Depends(get_con)) -> list[ExplainerInfo]:
-        """Every explainer with its progress."""
-        return [ExplainerInfo(slug=e.slug, title=e.title, summary=e.summary,
-                              url=f"/app/explainers/{e.slug}", **explainers.progress(con, e))
-                for e in explainers.all_explainers()]
+    def explainer_list(
+        language: Optional[str] = Query(None, description="Only this language's explainers."),
+        con: sqlite3.Connection = Depends(get_con),
+    ) -> list[ExplainerInfo]:
+        """Every explainer with its progress (German first, by level and group)."""
+        if language is not None:
+            _check_language(language)
+        return [_explainer_info(e, explainers.progress(con, e))
+                for e in explainers.all_explainers(language)]
+
+    @app.get("/grammar", response_model=GrammarHub)
+    def grammar_hub(
+        language: str = Query(languages.DEFAULT, description="Language of the hub."),
+        con: sqlite3.Connection = Depends(get_con),
+    ) -> GrammarHub:
+        """The Grammar hub (issue #104): topics by level and group, with progress."""
+        _check_language(language)
+        h = explainers.hub(con, language)
+        levels = [GrammarLevel(**{k: v for k, v in lv.items() if k != "groups"}, groups=[
+            GrammarGroup(name=g["name"], topics=[
+                _explainer_info(t["explainer"], {k: t[k] for k in ("exercises", "practised",
+                                                                    "known", "due")})
+                for t in g["topics"]])
+            for g in lv["groups"]]) for lv in h["levels"]]
+        return GrammarHub(**{k: v for k, v in h.items() if k != "levels"}, levels=levels)
 
     @app.get("/explainers/{slug}/exercises", response_model=ExerciseSet)
     def explainer_exercises(
@@ -1018,6 +1071,12 @@ def _topic(item: dict) -> Optional[str]:
     if contrast.is_contrast_item(item):
         return "More natural"
     return explainers.title_for(item)
+
+
+def _explainer_info(e: "explainers.Explainer", progress: dict) -> ExplainerInfo:
+    return ExplainerInfo(slug=e.slug, title=e.title, summary=e.summary,
+                         url=f"/app/explainers/{e.slug}", language=e.language, level=e.level,
+                         group=e.group, **progress)
 
 
 def _check_language(language: str) -> None:

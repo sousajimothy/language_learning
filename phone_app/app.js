@@ -7,6 +7,8 @@
  *                  grammar explainers and their exercises (issue #42); the
  *                  explainer pages are /app/explainers/{slug}, whose Practise
  *                  button opens this app at #practice={slug}
+ *   GET  /grammar?language=  the Grammar hub (issue #104): one Grammar card on
+ *                  the home screen opens #grammar, the topics by level and group
  *   GET  /tutor/cards  contrast cards saved from a tutor chat (issue #45); the
  *                  tutor's "Practise them now" opens this app at #cards={ids}
  *   GET  /languages  the language profiles (issue #101): greetings, accent keys
@@ -244,15 +246,71 @@
       h('span', {}, h('b', {}, 'Tutor'), h('small', {}, ui('app_tutor_subtitle', 'Chat with your due and weak words'))),
       h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
     const links = [tutorLink, trees, readerLink];
-    // Grammar explainers (issue #42): read, then practise.
+    // Grammar (issue #104): one card that opens the hub of grammar topics.
     try {
-      const list = await api('/explainers');
-      list.forEach((e) => links.push(h('a', { class: 'module-link', href: `explainers/${e.slug}` },
+      const g = await api(`/grammar?language=${encodeURIComponent(langCode())}`);
+      links.push(h('a', { class: 'module-link', href: '#grammar' },
         h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '💡'),
-        h('span', {}, h('b', {}, e.title), h('small', {}, explainerLine(e))),
-        h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'))));
-    } catch (e) { /* the explainers are optional on this screen */ }
+        h('span', {}, h('b', {}, 'Grammar'), h('small', {}, grammarLine(g))),
+        h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→')));
+    } catch (e) { /* the grammar topics are optional on this screen */ }
     show(h('div', { class: 'card' }, parts), ...links);
+  }
+
+  function grammarLine(g) {
+    if (!g.topics) return 'Topics coming soon';
+    const topics = plural(g.topics, 'topic');
+    if (g.due) return `${topics} · ${g.due} ready to review`;
+    if (g.practised) return `${topics} · ${g.practised} of ${g.exercises} exercises practised`;
+    return `${topics} · read, then practise`;
+  }
+
+  // Grammar hub (issue #104): the topics by level (A1 to B2) and group.
+  async function grammarHub() {
+    show(h('p', { class: 'loading' }, 'Loading grammar topics…'));
+    let g;
+    try {
+      g = await api(`/grammar?language=${encodeURIComponent(langCode())}`);
+    } catch (e) {
+      return showError(e.message, grammarHub);
+    }
+    const head = h('div', { class: 'card' },
+      h('h1', { class: 'hello' }, 'Grammar'),
+      h('p', { class: 'date' }, `${LANG ? LANG.name + ' · ' : ''}Read a topic, then practise it. `
+        + 'Practised exercises come back in your daily reviews.'),
+      h('button', { class: 'btn block', type: 'button', onclick: goHome }, '← Today'));
+    const levels = g.levels.map((lv) => {
+      const kids = [h('div', { class: 'level-top' },
+        h('b', {}, lv.level),
+        lv.topics ? h('span', { class: 'level-xp' }, levelLine(lv)) : null)];
+      if (!lv.topics) {
+        kids.push(h('p', { class: 'muted hub-soon' }, 'Coming soon.'));
+      } else {
+        kids.push(h('div', { class: 'level-bar', role: 'progressbar',
+          'aria-label': `${lv.level}: exercises practised`, 'aria-valuemin': '0',
+          'aria-valuemax': String(lv.exercises), 'aria-valuenow': String(lv.practised) },
+          h('span', { style: `width:${(lv.exercises ? (100 * lv.practised) / lv.exercises : 0).toFixed(1)}%` })));
+        lv.groups.forEach((gr) => {
+          kids.push(h('h2', { class: 'hub-group' }, gr.name));
+          gr.topics.forEach((t) => kids.push(h('a', { class: 'module-link', href: `explainers/${t.slug}` },
+            h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '💡'),
+            h('span', {}, h('b', {}, t.title), h('small', {}, explainerLine(t))),
+            h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'))));
+        });
+      }
+      return h('section', { class: 'hub-level', 'aria-label': `Level ${lv.level}` }, kids);
+    });
+    show(head, ...levels);
+  }
+
+  function levelLine(lv) {
+    const known = lv.known ? ` · ${lv.known} known` : '';
+    return `${plural(lv.topics, 'topic')} · ${lv.practised} of ${lv.exercises} practised${known}`;
+  }
+
+  function goHome() {
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    home();
   }
 
   function explainerLine(e) {
@@ -557,13 +615,15 @@
 
   document.querySelector('.brand').addEventListener('click', (e) => {
     e.preventDefault();
-    if (!S.busy) home();
+    if (!S.busy) goHome();
   });
 
   // The explainer pages' Practise button opens #practice=<slug> (issue #42),
-  // the tutor's "Practise them now" #cards=<ids> (issue #45).
+  // the tutor's "Practise them now" #cards=<ids> (issue #45).  #grammar is
+  // the Grammar hub (issue #104); the explainer pages link back to it.
   async function route() {
     try { await loadLanguage(); } catch (e) { /* home() shows the error; drills still work */ }
+    if (location.hash === '#grammar') return grammarHub();
     const m = /^#practice=([\w-]+)$/.exec(location.hash);
     const c = /^#cards=(\d+(?:,\d+)*)$/.exec(location.hash);
     if (!m && !c) return home();

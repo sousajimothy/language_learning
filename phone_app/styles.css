@@ -195,6 +195,13 @@ a.btn { color: var(--ink); }
 .module-link small { display: block; color: var(--ink-3); font-size: 13px; }
 .module-icon { font-size: 26px; line-height: 1; }
 .module-go { margin-left: auto; color: var(--ink-3); font-size: 20px; }
+/* Grammar hub (#104): levels, groups and topics */
+.hub-level { margin-top: 26px; }
+.hub-level > .level-top b { font: 600 22px var(--serif); }
+.hub-group { margin: 16px 0 0; font: 600 13px var(--sans); text-transform: uppercase;
+  letter-spacing: .05em; color: var(--ink-3); }
+.hub-group + .module-link { margin-top: 8px; }
+.hub-soon { margin: 4px 0 0; font-size: 14px; }
 .delta { margin: 2px 0 0; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .delta.up { color: var(--good); }
 .xp-session { margin: 4px 0 0; font-weight: 600; color: var(--new); }

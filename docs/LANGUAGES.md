@@ -54,8 +54,11 @@ Each language has its own plan, daily goal and new-word cap (#102). The streak a
 - **Welcome back** looks at the gap since the last answer in *that* language: coming back to French after a week of German starts French gently, without new words that day.
 - The API takes `language` on `GET /queue` (its plan and goal; `422` for an unknown code). `POST /answers` counts towards the item's own language; a `language` that does not match the item is refused with `422`. The CLI has `plan --language` and `goal --language [--new-per-day N]`. The Practice page and Home still show German until #103.
 
+## Grammar topics
+
+Grammar topics (explainers) live in one folder per language: `german_pipeline/explainers/de/`, `.../fr/` (#104). Each topic's JSON names its `level` (A1 to B2), `group` and `order`; the folder decides its language. The phone's Grammar card opens the hub of the active language (`GET /grammar?language=`), with every level listed and the empty ones marked "Coming soon". Konjunktiv II is a German B1 topic in the *Verbs* group; its slug, page URL and exercise rows did not change, so its progress carries on. French topics appear once #103 lets the phone switch language.
+
 ## Still to come in epic #95
 
-- #104: the Grammar hub.
 - #105: French enrichment and pronunciation.
 - #103: the language switch in the phone app, the API and Streamlit. Until then, every screen shows German.

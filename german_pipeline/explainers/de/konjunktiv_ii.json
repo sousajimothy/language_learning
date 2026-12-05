@@ -1,6 +1,10 @@
 {
   "slug": "konjunktiv-ii",
   "title": "Konjunktiv II",
+  "language": "de",
+  "level": "B1",
+  "group": "Verbs",
+  "order": 10,
   "summary": "Wishes, polite requests and unreal conditions: wäre, hätte, könnte and würde + infinitive.",
   "page": "konjunktiv_ii.html",
   "instructions": {
