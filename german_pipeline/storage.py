@@ -512,8 +512,13 @@ def record_import(
     con.commit()
 
 
-def get_latest_pipeline_source(con: sqlite3.Connection) -> Optional[str]:
+def get_latest_pipeline_source(con: sqlite3.Connection,
+                               language: Optional[str] = None) -> Optional[str]:
     """Return the source label of the most recently imported pipeline file.
+
+    With *language* (issue #103), only sources that have items in that
+    language count, so "the latest import" of French is a French file even
+    when a German file was imported after it.  ``None``: every source.
 
     Resolution order (most-to-least reliable):
 
@@ -530,13 +535,21 @@ def get_latest_pipeline_source(con: sqlite3.Connection) -> Optional[str]:
 
     Returns ``None`` if no pipeline sources are found by either method.
     """
+    if language is not None and not has_language_column(con):
+        language = None            # before v6 every row is German
+    in_lang, lparams = "", ()
+    if language is not None:
+        in_lang = " AND source IN (SELECT source FROM vocab_items WHERE language = ?)"
+        lparams = (language,)
+
     # ── 1. Imports ledger (preferred) ─────────────────────────────────────
     try:
         row = con.execute(
             "SELECT source FROM imports "
-            "WHERE source LIKE 'pipeline:%' "
+            f"WHERE source LIKE 'pipeline:%'{in_lang} "
             "ORDER BY ts DESC, id DESC "
-            "LIMIT 1"
+            "LIMIT 1",
+            lparams,
         ).fetchone()
         if row:
             return row[0]
@@ -548,12 +561,14 @@ def get_latest_pipeline_source(con: sqlite3.Connection) -> Optional[str]:
         "SELECT source "
         "FROM vocab_items "
         "WHERE source LIKE 'pipeline:%' "
+        + ("AND language = ? " if language is not None else "") +
         "GROUP BY source "
         "ORDER BY "
         "    MAX(NULLIF(created_at, '')) DESC, "
         "    MAX(id) DESC, "
         "    source DESC "
-        "LIMIT 1"
+        "LIMIT 1",
+        lparams,
     ).fetchone()
     return row[0] if row else None
 

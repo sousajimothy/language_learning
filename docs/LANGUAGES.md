@@ -52,11 +52,11 @@ Each language has its own plan, daily goal and new-word cap (#102). The streak a
 - **Streak.** A day counts as a goal day when the goal was met in at least one language. Practising either language keeps the streak alive, and freezes are earned and used across both: German on Monday, French on Tuesday and German on Wednesday are three goal days in a row. A day where both goals were met still counts once.
 - **XP** is the sum over every answer, in every language.
 - **Welcome back** looks at the gap since the last answer in *that* language: coming back to French after a week of German starts French gently, without new words that day.
-- The API takes `language` on `GET /queue` (its plan and goal; `422` for an unknown code). `POST /answers` counts towards the item's own language; a `language` that does not match the item is refused with `422`. The CLI has `plan --language` and `goal --language [--new-per-day N]`. The Practice page and Home still show German until #103.
+- The API takes `lang` on `GET /queue` (its plan and goal; `422` for an unknown code). `POST /answers` counts towards the item's own language; a `lang` that does not match the item is refused with `422`. The CLI has `plan --language` and `goal --language [--new-per-day N]`. Home, Practice and Stats follow the language picked in the sidebar (#103).
 
 ## Grammar topics
 
-Grammar topics (explainers) live in one folder per language: `german_pipeline/explainers/de/`, `.../fr/` (#104). Each topic's JSON names its `level` (A1 to B2), `group` and `order`; the folder decides its language. The phone's Grammar card opens the hub of the active language (`GET /grammar?language=`), with every level listed and the empty ones marked "Coming soon". Konjunktiv II is a German B1 topic in the *Verbs* group; its slug, page URL and exercise rows did not change, so its progress carries on. French topics appear once #103 lets the phone switch language.
+Grammar topics (explainers) live in one folder per language: `german_pipeline/explainers/de/`, `.../fr/` (#104). Each topic's JSON names its `level` (A1 to B2), `group` and `order`; the folder decides its language. The phone's Grammar card opens the hub of the active language (`GET /grammar?lang=`), with every level listed and the empty ones marked "Coming soon". Konjunktiv II is a German B1 topic in the *Verbs* group; its slug, page URL and exercise rows did not change, so its progress carries on.
 
 ## Enrichment and pronunciation
 
@@ -72,6 +72,9 @@ Grammar topics (explainers) live in one folder per language: `german_pipeline/ex
 
 Speech uses the profile's voice and instructions (`tts.py`), so French is read by a French speaker with French instructions. The practice app gets clips from `GET /audio/{vocab_id}?kind=word|sentence`: the item with its article or its example sentence, made on first use and kept as MP3 files in `$GERMAN_PIPELINE_AUDIO_DIR` (default `audio/` next to the database: `output/audio/` on the PC, `/data/audio` in the container on the Pi). The phone shows a 🔊 button next to the answer and the example for languages other than German; German practice screens are unchanged.
 
-## Still to come in epic #95
+## Switching language
 
-- #103: the language switch in the phone app, the API and Streamlit. Until then, every screen shows German.
+- **API.** `GET /queue`, `GET /sessions/{id}`, `GET /grammar`, `GET /explainers` and the Reader and tutor endpoints take the query parameter `lang` (`?lang=fr`); `POST /answers` takes `lang` in the body (#103). The older name `language` still works; giving both with different values, or an unknown code, is a `422`. A client that sends neither gets German, exactly as before. A session (`/sessions/{id}`) counts the answers in its language only, and is compared with the previous session in that language.
+- **Phone app.** The home screen has a switch with one button per language (`DE Deutsch`, `FR Français`). The choice is kept on the device (`localStorage`) and sent as `lang` with every call. The top bar shows the language's own name; greetings, the answer placeholder, the accent keys and the "right answer" wording (`app_correct`, `app_correct_slip`) come from the profile. Grammar is shown for every language; the word trees, the Reader and the tutor only for German. The installed app is called **Lingua** (`manifest.json`, `index.html`).
+- **Streamlit.** The sidebar has a *Language* select box. Home, Practice and Stats show that language's plan, daily goal, words and answers; the daily goal saved on the Practice page is that language's. A Practice session keeps the language it started in. The streak and XP stay shared.
+- **German only for now.** The Reader and the AI tutor answer any other language with a `422` that says so; French comes with #115 (Reader) and #119 (tutor). French word families (the word trees) are #120.

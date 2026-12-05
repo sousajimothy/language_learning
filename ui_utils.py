@@ -16,7 +16,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from german_pipeline import drills, srs, storage
+from german_pipeline import drills, languages, srs, storage
 from german_pipeline import goals as goals_mod
 from german_pipeline import streak as streak_mod
 from german_pipeline import xp as xp_mod
@@ -24,6 +24,9 @@ from german_pipeline import xp as xp_mod
 # Default DB path: $GERMAN_PIPELINE_DB (set in the Pi's container, issue #72)
 # or output/german.db, as for the API and the CLI.
 DEFAULT_DB = Path(os.environ.get("GERMAN_PIPELINE_DB") or "output/german.db")
+
+# The sidebar's language filter (issue #103): its st.session_state key.
+LANGUAGE_KEY = "language"
 
 # Maps mode string → allowed_types set for drills.pick_drill_with_pool
 MODE_ALLOWED_TYPES: dict[str, set[str] | None] = drills.MODE_ALLOWED_TYPES
@@ -63,10 +66,12 @@ def auto_resolve_source(
     con: sqlite3.Connection,
     source: str | None,
     source_prefix: str | None,
+    language: str | None = None,
 ) -> tuple[str | None, str | None]:
-    """Auto-select the latest pipeline source when no filter is given."""
+    """Auto-select the latest pipeline source when no filter is given
+    (of *language*'s sources when it is given, issue #103)."""
     if source is None and source_prefix is None:
-        latest = storage.get_latest_pipeline_source(con)
+        latest = storage.get_latest_pipeline_source(con, language)
         if latest is None:
             raise ValueError(
                 "No pipeline sources found in DB. "
@@ -109,14 +114,43 @@ class Engagement:
         return streak_mod.freeze_message(self.streak)
 
 
-def load_engagement(con: sqlite3.Connection, *, today: date | None = None) -> Engagement:
-    """Streak, XP and today's goal.  Reads only (the DB must be migrated)."""
+def load_engagement(con: sqlite3.Connection, *, today: date | None = None,
+                    language: str = languages.DEFAULT) -> Engagement:
+    """Streak, XP (shared) and today's goal in *language*.  Reads only (the
+    DB must be migrated)."""
     today = today or srs.today()
     return Engagement(
         streak=streak_mod.get_streak(con, today=today),
         progress=xp_mod.get_progress(con, today=today),
-        goal=goals_mod.status(con, today=today),
+        goal=goals_mod.status(con, today=today, language=language),
     )
+
+
+# ---------------------------------------------------------------------------
+# Language filter (issue #103)
+# ---------------------------------------------------------------------------
+
+def get_language() -> str:
+    """The language picked in the sidebar; German until one is picked."""
+    code = st.session_state.get(LANGUAGE_KEY, languages.DEFAULT)
+    return code if code in languages.codes() else languages.DEFAULT
+
+
+def language_name(code: str | None = None) -> str:
+    """'German', 'French': the English name of *code* (default: the sidebar's)."""
+    return languages.get(code or get_language()).name
+
+
+def render_language_filter() -> None:
+    """The sidebar's language select box: Home, Practice and Stats follow it."""
+    codes = languages.codes()
+    if st.session_state.get(LANGUAGE_KEY) not in codes:
+        st.session_state[LANGUAGE_KEY] = languages.DEFAULT
+    st.sidebar.selectbox(
+        "Language", codes, key=LANGUAGE_KEY,
+        format_func=lambda c: f"{languages.get(c).native_name} ({languages.get(c).name})",
+        help="The language of Home, Practice and Stats: its plan, daily goal, "
+             "words and answers. The streak and XP are shared.")
 
 
 def fmt_xp(n: int) -> str:
@@ -490,6 +524,8 @@ def render_sidebar() -> None:
     ">Vocabulary · Practice · Progress</div>
 </div>
 """, unsafe_allow_html=True)
+
+    render_language_filter()
 
     # ── DB status card ───────────────────────────────────────────────────────
     db_path = get_db_path()

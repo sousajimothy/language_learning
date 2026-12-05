@@ -3,7 +3,12 @@ german_pipeline.api
 ~~~~~~~~~~~~~~~~~~~
 Small local HTTP API over the practice engine (issue #32).
 
-Endpoints (JSON):
+Endpoints (JSON).  The language (issue #103): ``/queue``, ``/sessions``,
+``/grammar``, ``/explainers`` and the Reader and tutor endpoints take the
+query parameter ``lang`` (or its older name ``language``), e.g. ``?lang=fr``;
+``POST /answers`` takes it in the body.  Without it, German: clients that do
+not send it work as before.  The Reader and the tutor refuse any language
+but German with a 422 for now (French: issues #115 and #119).
 
 * ``GET  /health``  — DB path, schema version and the deployed commit
   (``$APP_COMMIT``, set when the Docker image is built).  503 when the DB
@@ -23,8 +28,8 @@ Endpoints (JSON):
   with a ready-to-show ``message``.  ``xp`` is the total XP, level and XP
   earned today (issue #12, ``xp.get_progress``).  ``goal`` is today's daily
   goal and progress (issue #35, ``goals.status``); the streak block carries
-  the streak freezes.  ``language`` (issue #102, default ``de``) picks the
-  language: its plan, daily goal and new-word cap.  The streak and XP are
+  the streak freezes.  ``lang`` (issues #102, #103; default ``de``) picks
+  the language: its plan, daily goal and new-word cap.  The streak and XP are
   shared by all languages.
 * ``GET /audio/{vocab_id}?kind=word|sentence`` — the item (with its
   article) or its example sentence read aloud in the item's language (issue
@@ -43,8 +48,8 @@ Endpoints (JSON):
   ``german_pipeline.languages``.
 * ``GET  /sessions/{id}`` — a practice session's accuracy and the change
   since the previous session with at least 3 answers (issue #17,
-  ``sessions.delta``).  The client sends the same ``session_id`` with each
-  answer of a session.
+  ``sessions.delta``), counting the answers in ``lang`` only.  The client
+  sends the same ``session_id`` with each answer of a session.
 * ``/word-trees/*`` — the Wortbäume app inside the phone app (issue #36,
   ``german_pipeline.word_tree_progress``): ``GET /word-trees/progress``
   (every word-tree verb's box and due day in the app's format),
@@ -60,7 +65,7 @@ Endpoints (JSON):
   becomes a review item the first time it is answered, then comes back in
   ``/queue`` like any other item).  The explainer page itself is
   ``GET /app/explainers/{slug}``.
-* ``GET /grammar?language=de`` — the Grammar hub (issue #104): the
+* ``GET /grammar?lang=de`` — the Grammar hub (issue #104): the
   language's topics (explainers) by level (A1 to B2, empty ones too) and
   group, with progress per topic and per level.
 * ``/reader/*`` — Reader v1 (issue #44, ``german_pipeline.reader``):
@@ -272,9 +277,10 @@ class AnswerIn(BaseModel):
         None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
         description="Practice session this answer belongs to (issue #17); the client makes "
                     "one id per session. Answers without one are not compared.")
-    language: Optional[str] = Field(
-        None, description="The language being practised (issue #102). The answer counts towards "
-                          "its item's language's goal; a different language is refused.")
+    lang: Optional[str] = Field(
+        None, description="The language being practised (issues #102, #103). The answer counts "
+                          "towards its item's language's goal; a different language is refused.")
+    language: Optional[str] = Field(None, description="Same as 'lang' (the older name).")
 
 
 TreeKind = Literal["de-en", "en-de", "cloze"]
@@ -676,8 +682,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         n: Optional[int] = Query(None, ge=1, le=200,
                                  description="Max drills. Default: all of today's plan; 20 with extra."),
         mode: Mode = Query("mixed", description="Drill types, as in the Practice page."),
-        language: str = Query(languages.DEFAULT,
-                              description="Language of the plan and goal, e.g. 'de' or 'fr'."),
+        language: str = Depends(language_param),
         extra: bool = Query(False, description="'Keep going': optional items beyond today's plan."),
         source: Optional[str] = Query(None, description="Exact source, e.g. 'word_trees'."),
         source_prefix: Optional[str] = Query(None, description="Source prefix, e.g. 'pipeline:'."),
@@ -692,7 +697,6 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         """
         if source is not None and source_prefix is not None:
             raise HTTPException(422, "Give at most one of 'source' and 'source_prefix'.")
-        _check_language(language)
         plan = daily.today_plan(con, source=source, source_prefix=source_prefix,
                                 language=language)
         allowed = drills.MODE_ALLOWED_TYPES[mode]
@@ -746,19 +750,22 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         item = _load_item(con, body.vocab_id)
         if item is None:
             raise HTTPException(404, f"No vocab item {body.vocab_id}.")
-        if body.language is not None and body.language != item["language"]:
+        practising = _resolve_language(body.lang, body.language, default=None)
+        if practising is not None and practising != item["language"]:
             raise HTTPException(422, f"Item {body.vocab_id} is in '{item['language']}', "
-                                     f"not '{body.language}'.")
+                                     f"not '{practising}'.")
         return _grade_and_save(con, item, body.drill_type, body.prompt, body.answer,
                                body.latency_ms, body.session_id)
 
     @app.get("/sessions/{session_id}", response_model=SessionOut)
-    def session(session_id: str, con: sqlite3.Connection = Depends(get_con)) -> SessionOut:
-        """A session's accuracy and the change since the previous session."""
-        stats = sessions.session_stats(con, session_id)
+    def session(session_id: str, language: str = Depends(language_param),
+                con: sqlite3.Connection = Depends(get_con)) -> SessionOut:
+        """A session's accuracy and the change since the previous session in
+        the same language (issue #103)."""
+        stats = sessions.session_stats(con, session_id, language=language)
         if stats is None:
             raise HTTPException(404, "No answers in this session.")
-        d = sessions.delta(con, session_id)
+        d = sessions.delta(con, session_id, language=language)
         if d is None:
             return SessionOut(session_id=session_id, attempts=stats.attempts,
                               correct=stats.correct, accuracy=stats.pct, comparable=False)
@@ -804,22 +811,20 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     @app.get("/explainers", response_model=list[ExplainerInfo])
     def explainer_list(
-        language: Optional[str] = Query(None, description="Only this language's explainers."),
+        language: Optional[str] = Depends(optional_language_param),
         con: sqlite3.Connection = Depends(get_con),
     ) -> list[ExplainerInfo]:
-        """Every explainer with its progress (German first, by level and group)."""
-        if language is not None:
-            _check_language(language)
+        """Every explainer with its progress (German first, by level and group);
+        with ``lang``, only that language's."""
         return [_explainer_info(e, explainers.progress(con, e))
                 for e in explainers.all_explainers(language)]
 
     @app.get("/grammar", response_model=GrammarHub)
     def grammar_hub(
-        language: str = Query(languages.DEFAULT, description="Language of the hub."),
+        language: str = Depends(language_param),
         con: sqlite3.Connection = Depends(get_con),
     ) -> GrammarHub:
         """The Grammar hub (issue #104): topics by level and group, with progress."""
-        _check_language(language)
         h = explainers.hub(con, language)
         levels = [GrammarLevel(**{k: v for k, v in lv.items() if k != "groups"}, groups=[
             GrammarGroup(name=g["name"], topics=[
@@ -910,7 +915,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def _lookup_failed(exc: reader.LookupFailed) -> HTTPException:
         return HTTPException(503 if exc.kind == "config" else 502, str(exc))
 
-    @app.post("/reader/analyse", response_model=ReaderAnalysis, response_model_exclude_defaults=True)
+    @app.post("/reader/analyse", response_model=ReaderAnalysis, response_model_exclude_defaults=True,
+              dependencies=[Depends(german_only)])
     def reader_analyse(body: ReaderTextIn, con: sqlite3.Connection = Depends(get_con)) -> ReaderAnalysis:
         """Split a text into words and mark each against the DB.  Reads only;
         the text is not stored."""
@@ -922,7 +928,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             items=[ReaderItem(**it) for it in a.items.values()],
         )
 
-    @app.post("/reader/lookup", response_model=ReaderLookupOut)
+    @app.post("/reader/lookup", response_model=ReaderLookupOut, dependencies=[Depends(german_only)])
     def reader_lookup(body: ReaderWordIn, con: sqlite3.Connection = Depends(get_con)) -> ReaderLookupOut:
         """A tapped word's meaning: the stored item when the word is in the DB,
         otherwise one LLM call (cached per word and sentence)."""
@@ -932,7 +938,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise _lookup_failed(exc)
         return ReaderLookupOut(**found.as_dict())
 
-    @app.post("/reader/save", response_model=ReaderSaveOut)
+    @app.post("/reader/save", response_model=ReaderSaveOut, dependencies=[Depends(german_only)])
     def reader_save(body: ReaderWordIn, con: sqlite3.Connection = Depends(get_con)) -> ReaderSaveOut:
         """Save a tapped word with its sentence as the example (a new item in
         the daily plan).  A word already in the DB is reported, not re-added."""
@@ -958,7 +964,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def _corrections(cs: list[TutorCorrection]) -> list[tutor.Correction]:
         return [tutor.Correction(**c.model_dump()) for c in cs]
 
-    @app.post("/tutor/start", response_model=TutorStartOut)
+    @app.post("/tutor/start", response_model=TutorStartOut, dependencies=[Depends(german_only)])
     def tutor_start(body: TutorStartIn, con: sqlite3.Connection = Depends(get_con)) -> TutorStartOut:
         """Pick the words in play (due and weak first) and get the tutor's
         first message (one LLM call).  Reads only."""
@@ -973,7 +979,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                              reply=first.reply, reply_en=first.reply_en, max_turns=tutor.MAX_TURNS,
                              topics=list(tutor.TOPICS))
 
-    @app.post("/tutor/turn", response_model=TutorTurnOut)
+    @app.post("/tutor/turn", response_model=TutorTurnOut, dependencies=[Depends(german_only)])
     def tutor_turn(body: TutorTurnIn, con: sqlite3.Connection = Depends(get_con)) -> TutorTurnOut:
         """The tutor's reply to the learner's message, with corrections and the
         target words used (one LLM call).  Reads only."""
@@ -986,7 +992,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise _tutor_failed(exc)
         return TutorTurnOut(**res.as_dict())
 
-    @app.post("/tutor/finish", response_model=TutorFinishOut)
+    @app.post("/tutor/finish", response_model=TutorFinishOut, dependencies=[Depends(german_only)])
     def tutor_finish(body: TutorFinishIn, con: sqlite3.Connection = Depends(get_con)) -> TutorFinishOut:
         """Words used over the whole conversation and the corrections without
         duplicates, each marked when it is already saved.  No LLM call; reads only."""
@@ -994,7 +1000,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                             _corrections(body.corrections))
         return TutorFinishOut(**s.as_dict())
 
-    @app.post("/tutor/save", response_model=TutorSaveOut)
+    @app.post("/tutor/save", response_model=TutorSaveOut, dependencies=[Depends(german_only)])
     def tutor_save(body: TutorSaveIn, con: sqlite3.Connection = Depends(get_con)) -> TutorSaveOut:
         """Save the ticked corrections as contrast cards (new items in the
         daily plan).  Corrections already saved are reported, not re-added."""
@@ -1002,7 +1008,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         return TutorSaveOut(added=sum(r.added for r in results), duplicates=sum(r.duplicate for r in results),
                             results=[TutorSaved(**r.as_dict()) for r in results])
 
-    @app.get("/tutor/cards", response_model=list[QueueItem])
+    @app.get("/tutor/cards", response_model=list[QueueItem], dependencies=[Depends(german_only)])
     def tutor_cards(ids: str = Query(..., pattern=r"^\d+(,\d+){0,29}$",
                                      description="Comma-separated vocab_ids from /tutor/save."),
                     con: sqlite3.Connection = Depends(get_con)) -> list[QueueItem]:
@@ -1116,6 +1122,47 @@ def _check_language(language: str) -> None:
     if language not in languages.codes():
         raise HTTPException(422, f"Unknown language '{language}'; "
                                  f"known: {', '.join(languages.codes())}.")
+
+
+def _resolve_language(lang: Optional[str], language: Optional[str], *,
+                      default: Optional[str] = languages.DEFAULT) -> Optional[str]:
+    """The language a request asks for (issue #103): ``lang``, or the older
+    name ``language``; *default* when neither is given.  An unknown code, or
+    the two names disagreeing, is a 422."""
+    if lang is not None and language is not None and lang != language:
+        raise HTTPException(422, f"'lang' ({lang}) and 'language' ({language}) disagree; give one.")
+    code = lang if lang is not None else language
+    if code is None:
+        return default
+    _check_language(code)
+    return code
+
+
+_LANG_HELP = "Language code, e.g. 'de' or 'fr' (issue #103). Without it: German."
+_LANGUAGE_HELP = "Same as 'lang' (the older name)."
+
+
+def language_param(lang: Optional[str] = Query(None, description=_LANG_HELP),
+                   language: Optional[str] = Query(None, description=_LANGUAGE_HELP)) -> str:
+    """Query parameters ``lang`` / ``language``; German when neither is given."""
+    return _resolve_language(lang, language)
+
+
+def optional_language_param(
+        lang: Optional[str] = Query(None, description="Only this language (issue #103)."),
+        language: Optional[str] = Query(None, description=_LANGUAGE_HELP)) -> Optional[str]:
+    """As :func:`language_param`, but ``None`` (every language) when neither is given."""
+    return _resolve_language(lang, language, default=None)
+
+
+GERMAN_ONLY = ("The Reader and the AI tutor are German only for now; "
+               "French comes with issues #115 and #119.")
+
+
+def german_only(language: str = Depends(language_param)) -> None:
+    """Reader and tutor endpoints: any language but German is refused clearly."""
+    if language != languages.DEFAULT:
+        raise HTTPException(422, GERMAN_ONLY)
 
 
 def _load_item(con: sqlite3.Connection, vocab_id: int) -> Optional[dict]:

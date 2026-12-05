@@ -78,6 +78,8 @@ PROFILE = Profile(
         "app_type_placeholder": "Type the French…",
         "app_reader_subtitle": "Paste a French text · tap words to save them",
         "app_tutor_subtitle": "Chat in French with your due and weak words",
+        "app_correct": "Exact\u00a0!",
+        "app_correct_slip": "Exact, nearly perfect",
     },
     tts_voice="marin",
     # In French, for the same reason as German: a lone word read with

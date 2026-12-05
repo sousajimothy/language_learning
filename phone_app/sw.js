@@ -13,7 +13,7 @@
  * load (cache: 'no-cache'), so the browser's HTTP cache can't keep serving
  * an old app.js after a deploy.
  */
-const VERSION = 'v6';
+const VERSION = 'v7';
 const CACHE = `phone-shell-${VERSION}`;
 const SHELL = [
   './', 'index.html', 'app.js', 'styles.css', 'manifest.json',
