@@ -14,7 +14,7 @@
  *   GET  /languages  the language profiles (issue #101): greetings, accent keys
  *                  and wording come from there, not from this file
  *   GET  /audio/{id}?kind=word|sentence  the item or its example read aloud
- *                  (issue #105); a 🔊 button in the feedback, French for now
+ *                  (issues #105, #132); a 🔊 button in the feedback
  * The language switch on the home screen (issue #103) picks the language
  * practised; it is kept on the device and sent as `lang` with each call
  * (queue, answers, sessions, grammar).  Without it the API uses German.
@@ -525,12 +525,14 @@
     feedback(it, answer, res, slot);
   }
 
-  // Audio (issue #105): the server reads the item or its example aloud in the
-  // item's language (an MP3 made once).  German has no button yet: its
-  // practice screens stay as they were.
+  // Audio (issues #105, #132): the server reads the item or its example aloud
+  // in the item's language, German and French alike (an MP3 made the first
+  // time someone taps 🔊, then kept).  Grammar exercises and contrast cards
+  // get no button: their item is a whole exercise, not a word to read.
+  const NO_AUDIO = new Set(['grammar_form', 'grammar_choice', 'contrast']);
   let playing = null;
   function listenButton(it, kind) {
-    if (langCode() === 'de') return null;
+    if (!it.vocab_id || NO_AUDIO.has(it.drill_type)) return null;
     const label = kind === 'word' ? 'Listen to the word' : 'Listen to the sentence';
     const btn = h('button', { class: 'listen', type: 'button', 'aria-label': label, title: label }, '🔊');
     btn.addEventListener('click', () => {

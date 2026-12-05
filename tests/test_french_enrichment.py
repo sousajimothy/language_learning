@@ -342,9 +342,9 @@ def test_api_audio_errors(client, monkeypatch):
     assert r.status_code == 503 and "not available" in r.text
 
 
-def test_phone_feedback_has_listen_buttons_for_other_languages_only():
+def test_phone_feedback_has_listen_buttons():
     js = (ROOT / "phone_app" / "app.js").read_text(encoding="utf-8")
-    assert "function listenButton(it, kind)" in js and "if (langCode() === 'de') return null;" in js
+    assert "function listenButton(it, kind)" in js     # every language since #132
     assert "/audio/${it.vocab_id}?kind=${kind}" in js
     assert "listenButton(it, 'word')" in js and "listenButton(it, 'sentence')" in js
 

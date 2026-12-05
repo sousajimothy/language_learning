@@ -70,7 +70,7 @@ Grammar topics (explainers) live in one folder per language: `german_pipeline/ex
 
 `--language fr` enriches only French items; `--dry-run` and `--preview N` work as before.
 
-Speech uses the profile's voice and instructions (`tts.py`), so French is read by a French speaker with French instructions. The practice app gets clips from `GET /audio/{vocab_id}?kind=word|sentence`: the item with its article or its example sentence, made on first use and kept as MP3 files in `$GERMAN_PIPELINE_AUDIO_DIR` (default `audio/` next to the database: `output/audio/` on the PC, `/data/audio` in the container on the Pi). The phone shows a 🔊 button next to the answer and the example for languages other than German; German practice screens are unchanged.
+Speech uses the profile's voice and instructions (`tts.py`), so French is read by a French speaker with French instructions. The practice app gets clips from `GET /audio/{vocab_id}?kind=word|sentence`: the item with its article or its example sentence, made on first use and kept as MP3 files in `$GERMAN_PIPELINE_AUDIO_DIR` (default `audio/` next to the database: `output/audio/` on the PC, `/data/audio` in the container on the Pi). The phone shows a 🔊 button next to the answer and the example, for German and French (#132; German uses the German voice instructions of its profile). A clip is made the first time someone taps the button, then served from disk. Grammar exercises and contrast cards have no button.
 
 ## Switching language
 
