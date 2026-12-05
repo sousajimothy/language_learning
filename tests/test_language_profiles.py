@@ -217,5 +217,7 @@ def test_api_lists_languages(tmp_path):
     assert de["code"] == "de" and de["label"] == "DE" and de["accent_keys"] == ["ä", "ö", "ü", "ß"]
     assert de["greetings"] == ["Guten Morgen", "Guten Tag", "Guten Abend"]
     assert de["ui"]["app_type_placeholder"] == "Type the German…"
-    assert set(de["ui"]) == {"app_type_placeholder", "app_reader_subtitle", "app_tutor_subtitle"}
+    assert set(de["ui"]) == {"app_type_placeholder", "app_reader_subtitle", "app_tutor_subtitle",
+                             "app_correct", "app_correct_slip"}
+    assert set(fr["ui"]) == set(de["ui"])
     assert fr["code"] == "fr" and fr["native_name"] == "Français" and "œ" in fr["accent_keys"]

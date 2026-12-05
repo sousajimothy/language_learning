@@ -1,8 +1,8 @@
 {
   "id": "/app/",
-  "name": "Deutsch – daily practice",
-  "short_name": "Deutsch",
-  "description": "Today's German review session: due words, new words and instant feedback.",
+  "name": "Lingua – daily practice",
+  "short_name": "Lingua",
+  "description": "Today's language review session: due words, new words and instant feedback.",
   "lang": "en",
   "start_url": "/app/",
   "scope": "/app/",

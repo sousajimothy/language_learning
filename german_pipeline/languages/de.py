@@ -54,6 +54,8 @@ PROFILE = Profile(
         "app_type_placeholder": "Type the German…",
         "app_reader_subtitle": "Paste a German text · tap words to save them",
         "app_tutor_subtitle": "Chat in German with your due and weak words",
+        "app_correct": "Richtig!",
+        "app_correct_slip": "Richtig, nearly perfect",
     },
     tts_voice="marin",
     # In German: a lone word such as "bekommen" otherwise often comes out as

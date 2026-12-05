@@ -38,7 +38,9 @@ from ui_utils import (
     engagement_note_html,
     fmt_xp,
     get_db_path,
+    get_language,
     get_plotly_colors,
+    language_name,
     list_sources,
     load_engagement,
     open_db,
@@ -351,13 +353,16 @@ def _start_session(items: list[dict], *, kind: str, mode: str, n: int,
         st.warning(f"No items eligible for mode '{mode}'. "
                    "Try 'mixed' or import more vocabulary.")
         st.stop()
+    language = get_language()
     con = open_db(get_db_path())
     try:
-        goal = goals.status(con)
+        goal = goals.status(con, language=language)
     finally:
         con.close()
     st.session_state.update({
         "practice_phase":         "question",
+        # Issue #103: the session keeps the language it started in.
+        "practice_language":      language,
         "practice_kind":          kind,
         "practice_welcome_back":  welcome_back,
         "practice_mode":          mode,
@@ -482,6 +487,9 @@ finally:
 # ---------------------------------------------------------------------------
 
 phase = st.session_state.get("practice_phase", "config")
+# The sidebar's language (issue #103); a running session keeps its own.
+lang = (get_language() if phase == "config"
+        else st.session_state.get("practice_language") or get_language())
 _inject_css()
 
 # ============================================================
@@ -490,15 +498,15 @@ _inject_css()
 
 if phase == "config":
 
-    st.markdown("## 🎓 Practice")
+    st.markdown(f"## 🎓 Practice · {language_name(lang)}")
     st.markdown('<div class="phase-badge" style="margin-bottom:0.75rem;display:inline-block;">Session Setup</div>', unsafe_allow_html=True)
 
     # ── Today's plan (issue #59) ──────────────────────────────────────
     con = open_db(db_path)
     try:
-        plan = daily.today_plan(con)   # all sources, same as Home and the API
-        settings = daily.get_settings(con)
-        engagement = load_engagement(con)   # streak, XP, goal (#81)
+        plan = daily.today_plan(con, language=lang)   # all sources, same as Home and the API
+        settings = daily.get_settings(con, lang)
+        engagement = load_engagement(con, language=lang)   # streak, XP, goal (#81)
     finally:
         con.close()
 
@@ -527,7 +535,8 @@ if phase == "config":
                          disabled=(new_goal, new_cap) == (settings.goal, settings.new_per_day)):
                 con = open_db(db_path)
                 try:
-                    daily.set_settings(con, goal=int(new_goal), new_per_day=int(new_cap))
+                    daily.set_settings(con, goal=int(new_goal), new_per_day=int(new_cap),
+                                       language=lang)
                 finally:
                     con.close()
                 st.rerun()
@@ -585,7 +594,7 @@ if phase == "config":
                      type="primary", use_container_width=True):
             con = open_db(db_path)
             try:
-                plan = daily.today_plan(con)
+                plan = daily.today_plan(con, language=lang)
                 plan_items = daily.plan_items(con, plan)
             finally:
                 con.close()
@@ -600,7 +609,7 @@ if phase == "config":
         try:
             if source_choice == "Auto (latest pipeline)":
                 try:
-                    source, source_prefix = auto_resolve_source(con, None, None)
+                    source, source_prefix = auto_resolve_source(con, None, None, lang)
                 except ValueError as e:
                     st.error(str(e))
                     st.stop()
@@ -625,6 +634,7 @@ if phase == "config":
                     and source_choice == "Auto (latest pipeline)"
                 ),
                 seed=seed,
+                language=lang,
             )
             _mark_new(con, items)
         finally:
@@ -738,8 +748,10 @@ elif phase == "question":
         item = st.session_state["practice_current_item"]
         today = srs.today()
         con = open_db(db_path)
+        # The goal of the item's language (#102), as in the API.
+        item_lang = item.get("language") or lang
         try:
-            goal_met_before = goals.met_on(con, today)
+            goal_met_before = goals.met_on(con, today, item_lang)
             xp_before = xp.total_xp(con)
             # Logs the attempt (with its XP) and moves the item's Leitner box
             # (srs.py); stores today as a goal day once the goal is met (#35).
@@ -753,8 +765,8 @@ elif phase == "question":
                 session_id=st.session_state.get("practice_session_id"),
             )
             earned = xp.attempt_xp(drill_type, is_correct, error_tags)
-            goal_now = goals.status(con, today=today)
-            goal_just_met = not goal_met_before and goals.met_on(con, today)
+            goal_now = goals.status(con, today=today, language=item_lang)
+            goal_just_met = not goal_met_before and goals.met_on(con, today, item_lang)
             freeze_earned = (goal_just_met
                              and streak.get_streak(con, today=today).freeze_earned_today)
         finally:
@@ -990,7 +1002,7 @@ elif phase == "summary":
     if kind == "plan":
         con = open_db(db_path)
         try:
-            plan_after = daily.today_plan(con)
+            plan_after = daily.today_plan(con, language=lang)
         finally:
             con.close()
         notes = []
@@ -1011,9 +1023,9 @@ elif phase == "summary":
     # ── Streak, XP and daily goal (#81) ───────────────────────────────
     con = open_db(db_path)
     try:
-        engagement = load_engagement(con)
+        engagement = load_engagement(con, language=lang)
         sid = st.session_state.get("practice_session_id")
-        session_delta = sessions.delta(con, sid) if sid else None
+        session_delta = sessions.delta(con, sid, language=lang) if sid else None
     finally:
         con.close()
     session_xp = st.session_state.get("practice_xp_earned", 0)

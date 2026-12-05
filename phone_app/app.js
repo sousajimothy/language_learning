@@ -7,7 +7,7 @@
  *                  grammar explainers and their exercises (issue #42); the
  *                  explainer pages are /app/explainers/{slug}, whose Practise
  *                  button opens this app at #practice={slug}
- *   GET  /grammar?language=  the Grammar hub (issue #104): one Grammar card on
+ *   GET  /grammar?lang=  the Grammar hub (issue #104): one Grammar card on
  *                  the home screen opens #grammar, the topics by level and group
  *   GET  /tutor/cards  contrast cards saved from a tutor chat (issue #45); the
  *                  tutor's "Practise them now" opens this app at #cards={ids}
@@ -15,6 +15,9 @@
  *                  and wording come from there, not from this file
  *   GET  /audio/{id}?kind=word|sentence  the item or its example read aloud
  *                  (issue #105); a 🔊 button in the feedback, French for now
+ * The language switch on the home screen (issue #103) picks the language
+ * practised; it is kept on the device and sent as `lang` with each call
+ * (queue, answers, sessions, grammar).  Without it the API uses German.
  * Nothing is graded or scheduled here.
  */
 (() => {
@@ -31,9 +34,12 @@
   const PLACEHOLDER = { sep_verb: 'Type the verb…', grammar_form: 'Type the missing words…',
     contrast: 'Type the natural form…' };
   const EN_PROMPT = new Set(['en_to_de', 'mcq_en_to_de', 'grammar_choice']);
-  // The language being practised; the language switch comes with #103.
-  const ACTIVE_LANGUAGE = 'de';
-  let LANG = null;      // its profile from GET /languages
+  // The language being practised (issue #103): chosen on the home screen,
+  // kept on this device.  German until one is chosen.
+  const DEFAULT_LANGUAGE = 'de';
+  const LANG_KEY = 'phone.language';
+  let LANGS = [];       // every profile from GET /languages
+  let LANG = null;      // the active one
 
   const S = { items: [], i: 0, results: [], extra: false, busy: false, shownAt: 0, goal: null,
     explainer: null };
@@ -73,16 +79,50 @@
 
   const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
 
+  function savedLanguage() {
+    try { return localStorage.getItem(LANG_KEY) || DEFAULT_LANGUAGE; } catch (e) { return DEFAULT_LANGUAGE; }
+  }
+
   // The active language's profile (greetings, accent keys, wording), fetched once.
   async function loadLanguage() {
     if (!LANG) {
-      const list = await api('/languages');
-      LANG = list.find((l) => l.code === ACTIVE_LANGUAGE) || list[0];
+      LANGS = await api('/languages');
+      LANG = LANGS.find((l) => l.code === savedLanguage()) || LANGS[0];
+      paintBrand();
     }
     return LANG;
   }
-  const langCode = () => (LANG ? LANG.code : ACTIVE_LANGUAGE);
+  const langCode = () => (LANG ? LANG.code : savedLanguage());
   const ui = (key, fallback) => (LANG && LANG.ui[key]) || fallback;
+  // `path` with the active language added (issue #103).
+  const withLang = (path) => `${path}${path.includes('?') ? '&' : '?'}lang=${encodeURIComponent(langCode())}`;
+
+  // The top bar shows the active language's own name ("Deutsch", "Français");
+  // the installed app is called Lingua (manifest.json).
+  function paintBrand() {
+    const name = document.querySelector('.brand span');
+    if (name && LANG) name.textContent = LANG.native_name;
+    try { localStorage.setItem(`${LANG_KEY}.name`, LANG.native_name); } catch (e) { /* private mode */ }
+  }
+
+  function setLanguage(code) {
+    const next = LANGS.find((l) => l.code === code);
+    if (!next || next === LANG) return;
+    LANG = next;
+    try { localStorage.setItem(LANG_KEY, code); } catch (e) { /* private mode: this visit only */ }
+    paintBrand();
+    home();
+  }
+
+  // One button per language; the pressed one is being practised.
+  function languageSwitch() {
+    if (LANGS.length < 2) return null;
+    return h('div', { class: 'lang-switch', role: 'group', 'aria-label': 'Language' },
+      LANGS.map((l) => h('button', {
+        type: 'button', class: 'lang-opt', 'aria-pressed': String(l.code === langCode()),
+        lang: l.code, onclick: () => setLanguage(l.code),
+      }, h('b', {}, l.label), ' ', l.native_name)));
+  }
 
   function greeting() {
     if (!LANG) return 'Hello';
@@ -190,12 +230,14 @@
     show(h('p', { class: 'loading' }, 'Loading today’s plan…'));
     let q;
     try {
-      [q] = await Promise.all([api('/queue'), loadLanguage()]);
+      await loadLanguage();
+      q = await api(withLang('/queue'));
     } catch (e) {
       return showError(e.message, home);
     }
     const p = q.plan;
     const parts = [];
+    parts.push(languageSwitch());
     parts.push(h('h1', { class: 'hello' }, greeting()));
     parts.push(h('p', { class: 'date' }, longDate(q.date)));
     parts.push(streakLine(q.streak));
@@ -247,10 +289,11 @@
       h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '💬'),
       h('span', {}, h('b', {}, 'Tutor'), h('small', {}, ui('app_tutor_subtitle', 'Chat with your due and weak words'))),
       h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
-    const links = [tutorLink, trees, readerLink];
+    // Word trees, the Reader and the tutor are German only for now (#115, #119, #120).
+    const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [];
     // Grammar (issue #104): one card that opens the hub of grammar topics.
     try {
-      const g = await api(`/grammar?language=${encodeURIComponent(langCode())}`);
+      const g = await api(withLang('/grammar'));
       links.push(h('a', { class: 'module-link', href: '#grammar' },
         h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '💡'),
         h('span', {}, h('b', {}, 'Grammar'), h('small', {}, grammarLine(g))),
@@ -272,7 +315,7 @@
     show(h('p', { class: 'loading' }, 'Loading grammar topics…'));
     let g;
     try {
-      g = await api(`/grammar?language=${encodeURIComponent(langCode())}`);
+      g = await api(withLang('/grammar'));
     } catch (e) {
       return showError(e.message, grammarHub);
     }
@@ -353,7 +396,7 @@
     show(h('p', { class: 'loading' }, 'Picking a few more…'));
     let q;
     try {
-      q = await api(`/queue?extra=true&n=${EXTRA_N}`);
+      q = await api(withLang(`/queue?extra=true&n=${EXTRA_N}`));
     } catch (e) {
       return showError(e.message, keepGoing);
     }
@@ -460,6 +503,8 @@
         : await api('/answers', {
           vocab_id: it.vocab_id, drill_type: it.drill_type, prompt: it.prompt,
           answer, latency_ms: latency, session_id: S.sessionId,
+          // Tutor cards are German whatever the switch says; their own language counts.
+          ...(S.cards ? {} : { lang: langCode() }),
         });
     } catch (e) {
       controls.forEach((c) => { c.disabled = false; });
@@ -508,7 +553,7 @@
     const kind = res.correct ? 'ok' : near ? 'close' : 'no';
     // A contrast card's note is its explanation (issue #45), not a slip.
     const slip = res.drill_type === 'contrast' ? /\b(typo|umlaut)\b/.test(res.error_tags) : !!res.note;
-    const verdict = res.correct ? (slip ? 'Richtig, nearly perfect' : 'Richtig!')
+    const verdict = res.correct ? (slip ? ui('app_correct_slip', 'Correct, nearly perfect') : ui('app_correct', 'Correct!'))
       : near ? 'Almost' : 'Not quite';
 
     // MCQ: mark the right and the chosen option.
@@ -555,8 +600,8 @@
     show(h('p', { class: 'loading' }, 'Saving…'));
     let q = null;
     let sess = null;
-    try { q = await api('/queue'); } catch (e) { /* summary still useful offline */ }
-    try { sess = await api(`/sessions/${encodeURIComponent(S.sessionId)}`); } catch (e) { /* optional */ }
+    try { q = await api(withLang('/queue')); } catch (e) { /* summary still useful offline */ }
+    try { sess = await api(withLang(`/sessions/${encodeURIComponent(S.sessionId)}`)); } catch (e) { /* optional */ }
     const parts = [
       h('p', { class: 'muted' }, S.explainer ? `${S.explainer.title} · exercises done`
         : S.cards ? 'More natural · cards done' : S.extra ? 'Bonus round done' : 'Session done'),

@@ -189,10 +189,10 @@ def test_answering_an_exercise_shows_in_the_hub(db):
 
 def test_phone_home_has_one_grammar_card_and_a_hub_route():
     js = (ROOT / "phone_app" / "app.js").read_text(encoding="utf-8")
-    assert "/grammar?language=" in js and "location.hash === '#grammar'" in js
+    assert "withLang('/grammar')" in js and "location.hash === '#grammar'" in js
     assert "href: '#grammar'" in js and "'Coming soon.'" in js
     assert "api('/explainers')" not in js               # no card per explainer on the home screen
-    assert "const VERSION = 'v6'" in (ROOT / "phone_app" / "sw.js").read_text(encoding="utf-8")
+    assert "const VERSION = 'v7'" in (ROOT / "phone_app" / "sw.js").read_text(encoding="utf-8")
 
 
 def test_readme_says_adding_a_topic_needs_no_code():

@@ -36,7 +36,7 @@ def home_page() -> None:
     from datetime import datetime, timezone
     from pathlib import Path
     from html import escape
-    from ui_utils import fmt_xp, get_db_path, load_engagement
+    from ui_utils import fmt_xp, get_db_path, get_language, language_name, load_engagement
     from german_pipeline import daily, storage
     from german_pipeline import streak as streak_mod
 
@@ -222,6 +222,7 @@ def home_page() -> None:
     db_path  = get_db_path()
     db_exists = Path(db_path).exists()
 
+    lang = get_language()
     vocab_count  = "—"
     attempt_count = "—"
     accuracy_str  = "—"
@@ -235,15 +236,19 @@ def home_page() -> None:
         try:
             con = storage.connect(db_path)
             try:
-                vocab_count   = con.execute("SELECT COUNT(*) FROM vocab_items").fetchone()[0]
-                attempt_count = con.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
-                acc_row       = con.execute("SELECT AVG(is_correct) FROM attempts").fetchone()[0]
-                last_ts       = con.execute("SELECT MAX(ts) FROM attempts").fetchone()[0]
-                schedule      = storage.query_review_schedule(con)   # all sources
-                plan          = daily.today_plan(con) if schedule is not None else None
+                # The sidebar's language (issue #103), all sources.
+                lfrag, lparams, _ = storage.vocab_filter(con, None, None, False, lang)
+                vocab_count   = con.execute(f"SELECT COUNT(*) FROM vocab_items v WHERE {lfrag}",
+                                            lparams).fetchone()[0]
+                attempt_count, acc_row, last_ts = con.execute(
+                    "SELECT COUNT(*), AVG(a.is_correct), MAX(a.ts) FROM attempts a "
+                    f"JOIN vocab_items v ON v.id = a.vocab_id WHERE {lfrag}", lparams).fetchone()
+                schedule      = storage.query_review_schedule(con, language=lang)   # all sources
+                plan          = (daily.today_plan(con, language=lang)
+                                 if schedule is not None else None)
                 # Streak, XP and goal (#81) need schema v4; Practice migrates.
                 if storage.schema_version(con) >= 4:
-                    engagement = load_engagement(con)
+                    engagement = load_engagement(con, language=lang)
             finally:
                 con.close()
             accuracy_str = f"{acc_row * 100:.0f}%" if acc_row is not None else "—"
@@ -264,7 +269,7 @@ def home_page() -> None:
             unsafe_allow_html=True,
         )
 
-    _stat_card(s1, vocab_count,   "Vocabulary",   "words imported")
+    _stat_card(s1, vocab_count,   "Vocabulary",   f"{language_name(lang)} words")
     _stat_card(s2, attempt_count, "Attempts",     "drills answered")
     _stat_card(s3, accuracy_str,  "Accuracy",     "all time")
     _stat_card(s4, last_str,      "Last Practice","")
@@ -272,7 +277,7 @@ def home_page() -> None:
     # ── Today's plan (issues #31, #59) ────────────────────────────────────
     # A doable amount per day, never the size of the backlog.
     if plan is not None:
-        st.markdown('<div class="section-lbl">Today’s plan · all sources</div>',
+        st.markdown(f'<div class="section-lbl">Today’s plan · {language_name(lang)} · all sources</div>',
                     unsafe_allow_html=True)
         next_week = sum(n for _, n in plan.forecast[1:])
         r1, r2, r3 = st.columns(3)

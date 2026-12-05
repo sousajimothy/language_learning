@@ -185,6 +185,19 @@ a.btn { color: var(--ink); }
   margin-left: 8px; padding: 1px 8px; border-radius: 999px;
   background: var(--new-bg); color: var(--new); font-size: 13px; font-weight: 600;
 }
+/* Language switch on the home screen (#103) */
+.lang-switch {
+  display: inline-flex; gap: 4px; padding: 3px; margin: 0 0 14px;
+  border-radius: 999px; background: var(--bg-2); border: 1px solid var(--line);
+}
+.lang-opt {
+  min-height: 36px; padding: 4px 14px; border: 0; border-radius: 999px; cursor: pointer;
+  background: transparent; color: var(--ink-2); font: 500 15px var(--sans);
+}
+.lang-opt b { font-weight: 600; font-size: 12px; letter-spacing: .04em; color: var(--ink-3); }
+.lang-opt[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
+.lang-opt[aria-pressed="true"] b { color: var(--sep); }
+.lang-opt:focus-visible { outline: 2px solid var(--sep); outline-offset: 2px; }
 /* Word trees link on the home screen (#36) */
 .module-link {
   display: flex; align-items: center; gap: 14px; margin-top: 14px;
@@ -254,9 +267,11 @@ a.btn { color: var(--ink); }
 }
 .answer:focus { outline: none; border-color: var(--sep); }
 .answer:disabled { opacity: .8; }
-.keys { display: flex; gap: 8px; }
+/* Accent keys: one row for German's four, even rows for longer sets such as
+   French's 13 (#103), so a phone screen never scrolls sideways. */
+.keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(36px, 1fr)); gap: 8px; }
 .key {
-  flex: 1;
+  min-width: 0;
   min-height: 42px;
   border-radius: 10px;
   border: 1px solid var(--line-2);

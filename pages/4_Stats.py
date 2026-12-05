@@ -15,7 +15,8 @@ import streamlit as st
 from german_pipeline import daily, srs, storage, streak
 from ui_utils import (
     build_plotly_layout, cutoff_iso, fmt_rate, fmt_ts, fmt_xp,
-    get_db_path, get_plotly_colors, list_sources, load_engagement, open_db,
+    get_db_path, get_language, get_plotly_colors, language_name, list_sources, load_engagement,
+    open_db,
 )
 
 # ---------------------------------------------------------------------------
@@ -147,7 +148,7 @@ cutoff = cutoff_iso(days)
 if source_choice == "Auto (latest pipeline)":
     con = open_db(db_path)
     try:
-        resolved_source = storage.get_latest_pipeline_source(con)
+        resolved_source = storage.get_latest_pipeline_source(con, get_language())
     finally:
         con.close()
     source, source_prefix, pipeline_only = resolved_source, None, True
@@ -156,10 +157,11 @@ elif source_choice == "All sources":
 else:
     source, source_prefix, pipeline_only = source_choice, None, False
 
-# German items only (#100); the language switch comes with #103.
+# The sidebar's language (issue #103).
+lang = get_language()
 con = open_db(db_path)
 try:
-    _where, src_params, _ = storage.vocab_filter(con, source, source_prefix, pipeline_only)
+    _where, src_params, _ = storage.vocab_filter(con, source, source_prefix, pipeline_only, lang)
 finally:
     con.close()
 src_frag = f"AND {_where}"
@@ -175,13 +177,14 @@ try:
         source=source,
         source_prefix=source_prefix,
         default_pipeline_only=pipeline_only,
+        language=lang,
     )
 finally:
     con.close()
 
 # Header — fills the placeholders reserved at the top of the page
 filter_label = stats.get("filter_label", source_choice)
-title_slot.markdown("## 📊 Stats")
+title_slot.markdown(f"## 📊 Stats · {language_name(lang)}")
 pill_slot.markdown(
     f'<div style="margin-top:-0.75rem;margin-bottom:0.75rem;">'
     f'<span class="filter-pill">Last {days} days · {filter_label}</span>'
@@ -220,7 +223,7 @@ st.markdown(
 con = open_db(db_path)
 try:
     # Needs schema v4 (Practice, the API and the CLI migrate the DB).
-    engagement = load_engagement(con) if storage.schema_version(con) >= 4 else None
+    engagement = load_engagement(con, language=lang) if storage.schema_version(con) >= 4 else None
 finally:
     con.close()
 
@@ -256,10 +259,11 @@ try:
     schedule = storage.query_review_schedule(
         con, days=7,
         source=source, source_prefix=source_prefix, default_pipeline_only=pipeline_only,
+        language=lang,
     )
     # The daily goal is for the whole day, across sources (same as Home,
     # Practice and the API); boxes below follow the selected source.
-    plan = daily.today_plan(con, days=7) if schedule is not None else None
+    plan = daily.today_plan(con, days=7, language=lang) if schedule is not None else None
 finally:
     con.close()
 
@@ -628,6 +632,7 @@ with col_hard:
             source_prefix=source_prefix,
             default_pipeline_only=pipeline_only,
             min_attempts=2,
+            language=lang,
         )
     finally:
         con.close()

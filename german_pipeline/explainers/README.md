@@ -17,12 +17,12 @@ exercises come back in the daily plan.
 
 | What | Where |
 |---|---|
-| Grammar hub | Phone: home screen → 💡 **Grammar** → `/app/#grammar`. API: `GET /grammar?language=de`. |
+| Grammar hub | Phone: home screen → 💡 **Grammar** → `/app/#grammar`. API: `GET /grammar?lang=de`. |
 | Explainer page | Phone: hub → topic → `/app/explainers/<slug>` (its back link returns to the hub). PC: Streamlit **Explainers** page (embeds the same HTML file). |
 | Exercises | Phone: the page's **Practise** button → `/app/#practice=<slug>`: a set of 8, due ones first, then new ones. |
 | Reviews | After the first answer, each exercise is a `vocab_items` row (`source = explainer:<slug>`) and comes back in `/queue`, the Practice page and the CLI with the same drill. |
 
-API: `GET /grammar?language=de`, `GET /explainers[?language=de]`,
+API: `GET /grammar?lang=de`, `GET /explainers[?lang=de]`,
 `GET /explainers/{slug}/exercises?n=8`,
 `POST /explainers/{slug}/answers` (see `german_pipeline/api.py`).
 

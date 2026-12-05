@@ -113,11 +113,14 @@ class Delta:
 # ---------------------------------------------------------------------------
 
 def _sessions(con: sqlite3.Connection, source: Optional[str], source_prefix: Optional[str],
-              extra_where: str = "", params: tuple = ()) -> list[SessionStats]:
-    """Sessions (oldest first) over the answers that match the source filter."""
-    # Sessions compare German practice for now (#100); #102 decides how a
-    # session that mixes languages counts.
-    frag, fparams, _ = storage.vocab_filter(con, source, source_prefix, False)
+              extra_where: str = "", params: tuple = (),
+              language: str = storage.DEFAULT_LANGUAGE) -> list[SessionStats]:
+    """Sessions (oldest first) over the answers that match the source filter.
+
+    Only answers to *language*'s items count (issue #103): a session in
+    French is compared with the previous French session.
+    """
+    frag, fparams, _ = storage.vocab_filter(con, source, source_prefix, False, language)
     rows = con.execute(
         "SELECT a.session_id, COUNT(*), SUM(a.is_correct), MIN(a.ts), MIN(a.id) "
         "FROM attempts a JOIN vocab_items v ON v.id = a.vocab_id "
@@ -130,33 +133,38 @@ def _sessions(con: sqlite3.Connection, source: Optional[str], source_prefix: Opt
 
 def session_stats(con: sqlite3.Connection, session_id: str, *,
                   source: Optional[str] = None,
-                  source_prefix: Optional[str] = None) -> Optional[SessionStats]:
-    found = _sessions(con, source, source_prefix, "AND a.session_id = ?", (session_id,))
+                  source_prefix: Optional[str] = None,
+                  language: str = storage.DEFAULT_LANGUAGE) -> Optional[SessionStats]:
+    found = _sessions(con, source, source_prefix, "AND a.session_id = ?", (session_id,), language)
     return found[0] if found else None
 
 
 def delta(con: sqlite3.Connection, session_id: str, *,
           source: Optional[str] = None,
-          source_prefix: Optional[str] = None) -> Optional[Delta]:
+          source_prefix: Optional[str] = None,
+          language: str = storage.DEFAULT_LANGUAGE) -> Optional[Delta]:
     """This session compared with the previous one.
 
     ``None`` when the session has fewer than :data:`MIN_ATTEMPTS` answers
     (nothing worth comparing yet).
     """
-    current = session_stats(con, session_id, source=source, source_prefix=source_prefix)
+    current = session_stats(con, session_id, source=source, source_prefix=source_prefix,
+                            language=language)
     if current is None or current.attempts < MIN_ATTEMPTS:
         return None
     earlier = [s for s in _sessions(con, source, source_prefix,
-                                    "AND a.session_id != ?", (session_id,))
+                                    "AND a.session_id != ?", (session_id,), language)
                if s.order < current.order and s.attempts >= MIN_ATTEMPTS]
     return Delta(current, earlier[-1] if earlier else None)
 
 
 def last_session_delta(con: sqlite3.Connection, *,
                        source: Optional[str] = None,
-                       source_prefix: Optional[str] = None) -> Optional[Delta]:
+                       source_prefix: Optional[str] = None,
+                       language: str = storage.DEFAULT_LANGUAGE) -> Optional[Delta]:
     """The most recent session with enough answers, compared with the one before."""
-    full = [s for s in _sessions(con, source, source_prefix) if s.attempts >= MIN_ATTEMPTS]
+    full = [s for s in _sessions(con, source, source_prefix, language=language)
+            if s.attempts >= MIN_ATTEMPTS]
     if not full:
         return None
     return Delta(full[-1], full[-2] if len(full) > 1 else None)

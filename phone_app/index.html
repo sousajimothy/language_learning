@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Deutsch · Today</title>
-  <meta name="description" content="Today's German review session.">
+  <title>Lingua · Today</title>
+  <meta name="description" content="Today's language review session.">
   <meta name="theme-color" content="#f7f3ec" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#15130f" media="(prefers-color-scheme: dark)">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Deutsch">
+  <meta name="apple-mobile-web-app-title" content="Lingua">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -35,6 +35,13 @@
       </svg>
       <span>Deutsch</span>
     </a>
+    <script>
+      // The language chosen last (issue #103), before app.js loads, to avoid a flash.
+      try {
+        var n = localStorage.getItem('phone.language.name');
+        if (n) document.currentScript.previousElementSibling.lastElementChild.textContent = n;
+      } catch (e) {}
+    </script>
     <button class="icon-btn" id="theme-toggle" type="button" aria-label="Switch light or dark mode" title="Light / dark">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
     </button>
