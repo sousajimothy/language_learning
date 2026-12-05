@@ -21,6 +21,8 @@ profile (``german_pipeline/languages/``), so French is read by a French
 speaker with French instructions.  :func:`cached_clip` makes clips on demand
 for the practice app (``GET /audio/{vocab_id}`` in ``api.py``): content-
 addressed files in ``<cache>/<language>/``, synthesised once per text.
+Each new clip is transcribed once in its language and compared with its
+text (issue #133); ``GERMAN_PIPELINE_CHECK_CLIPS=0`` turns that off.
 """
 
 from __future__ import annotations
@@ -29,8 +31,10 @@ import difflib
 import hashlib
 import io
 import json
+import logging
 import os
 import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -327,13 +331,99 @@ KINDS: tuple[str, ...] = ("word", "sentence")
 #: Longest text :func:`cached_clip` reads (a word, a phrase or an example sentence).
 MAX_CLIP_CHARS = 300
 
+# Language check for new clips (issue #133): a lone word can come out in
+# another language, so each new clip is transcribed once with its language
+# given and compared with its text.  A mismatch gets one more try with the
+# same instructions; if that does not match either, the better clip is kept
+# and a log line names it.  The learner always gets a clip.
+#: Set to 0 / off / false / no to skip the check (no transcription at all).
+CHECK_CLIPS_ENV = "GERMAN_PIPELINE_CHECK_CLIPS"
+#: The model that transcribes a clip for the check.
+CHECK_MODEL = "gpt-4o-transcribe"
+
+#: (text, kind, language, audio) -> (score 0..1, what was heard)
+ClipCheckFn = Callable[[str, str, str, bytes], tuple[float, str]]
+
+log = logging.getLogger(__name__)
+
+
+def clip_check_enabled() -> bool:
+    return os.getenv(CHECK_CLIPS_ENV, "").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _clip_words(s: str) -> list[str]:
+    """Lower-case words of *s* in any language (apostrophes split words)."""
+    s = unicodedata.normalize("NFC", s.lower().replace("ß", "ss"))
+    return re.sub(r"[\W_]+", " ", s).split()
+
+
+def clip_score(text: str, kind: str, heard: str) -> float:
+    """0..1: how well *heard* (a transcript with the language given) matches
+    *text*.  A word must match exactly; a sentence by word overlap."""
+    target, got = _clip_words(text), _clip_words(heard)
+    if kind == "word":
+        return 1.0 if got == target else 0.0
+    return difflib.SequenceMatcher(None, target, got).ratio()
+
+
+def openai_check_clip(text: str, kind: str, language: str, audio: bytes) -> tuple[float, str]:
+    """Transcribe *audio* once in *language* and score it against *text*."""
+    f = io.BytesIO(audio)
+    f.name = "clip.mp3"
+    try:
+        heard = llm.get_client().audio.transcriptions.create(
+            model=CHECK_MODEL, file=f, language=language).text.strip()
+    except Exception as exc:  # noqa: BLE001
+        raise llm.friendly_error(exc, CHECK_MODEL) from exc
+    return clip_score(text, kind, heard), heard
+
+
+def _checked(text: str, kind: str, language: str, data: bytes,
+             check: ClipCheckFn) -> tuple[float, str] | None:
+    """The check's (score, heard), or None when it could not run (the clip
+    is kept unchecked then: a failed check never stops a clip)."""
+    try:
+        return check(text, kind, language, data)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Could not check the %s clip for %r (%s): %s", language, text, kind, exc)
+        return None
+
+
+def _synthesize_checked(text: str, kind: str, language: str,
+                        synthesize: Callable[[str, str, str], bytes],
+                        check: Optional[ClipCheckFn]) -> bytes:
+    """New clip bytes for *text*, checked when *check* is given (see above)."""
+    data = synthesize(text, kind, language)
+    if not data or check is None:
+        return data
+    first = _checked(text, kind, language, data, check)
+    if first is None or passes(kind, first[0]):
+        return data
+    try:
+        again = synthesize(text, kind, language)
+    except llm.LLMError as exc:
+        again = b""
+        log.warning("Second try for the %s clip %r failed: %s", language, text, exc)
+    second = _checked(text, kind, language, again, check) if again else None
+    if second is not None and passes(kind, second[0]):
+        return again
+    best, heard = (again, second[1]) if second is not None and second[0] > first[0] else (data, first[1])
+    log.warning("The %s clip for %r (%s) did not match after a second try; kept it. Heard: %r. "
+                "File: %s/%s", language, text, kind, heard, language, audio_name(text))
+    return best
+
 
 def cached_clip(text: str, kind: str, language: str, cache_dir: Path,
-                synthesize: Optional[Callable[[str, str, str], bytes]] = None) -> Path:
+                synthesize: Optional[Callable[[str, str, str], bytes]] = None,
+                check: Optional[ClipCheckFn] = None) -> Path:
     """The MP3 of *text* in *language*, made on first use and kept in
     ``cache_dir/<language>/<audio_name(text)>``.  Raises ``ValueError`` for
     an unknown kind or language or an empty or overlong text, and
-    ``llm.LLMError`` when synthesis fails (nothing is written then)."""
+    ``llm.LLMError`` when synthesis fails (nothing is written then).
+
+    With *check* (issue #133), a new clip is transcribed once and compared
+    with *text*; see :func:`_synthesize_checked`.  A clip already on disk is
+    served as it is, without a new check."""
     text = " ".join(text.split())
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
@@ -345,7 +435,7 @@ def cached_clip(text: str, kind: str, language: str, cache_dir: Path,
     path = folder / audio_name(text)
     if path.exists() and path.stat().st_size:
         return path
-    data = (synthesize or openai_synthesize)(text, kind, language)
+    data = _synthesize_checked(text, kind, language, synthesize or openai_synthesize, check)
     if not data:
         raise llm.LLMError("The speech model returned no audio.", "unknown")
     folder.mkdir(parents=True, exist_ok=True)
