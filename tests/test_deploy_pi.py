@@ -194,3 +194,34 @@ def test_main_prints_the_live_commit_and_exit_codes(monkeypatch, capsys):
 
 def test_output_is_ascii_for_the_windows_console():
     (ROOT / "scripts" / "deploy_pi.py").read_text(encoding="utf-8").encode("ascii")
+
+
+TAILSCALE_BANNER = ("# Tailscale SSH requires an additional check.\n"
+                    "# To authenticate, visit: https://login.tailscale.com/a/xyz\n"
+                    "# Authentication checked with Tailscale SSH.\n")
+
+
+def _fake_ssh(monkeypatch, rc, stdout, stderr):
+    import subprocess
+    seen = {}
+
+    def fake_run(args, **kw):
+        seen["args"] = args
+        return subprocess.CompletedProcess(args, rc, stdout, stderr)
+
+    monkeypatch.setattr(deploy_pi.subprocess, "run", fake_run)
+    return seen
+
+
+def test_ssh_banner_on_stderr_is_not_read_as_local_changes(monkeypatch):
+    # Tailscale SSH prints its login check on stderr, then runs the command.
+    _fake_ssh(monkeypatch, 0, "main\n", TAILSCALE_BANNER)
+    run = deploy_pi.ssh_runner("pi5a", "~/language_learning")
+    assert run("git rev-parse --abbrev-ref HEAD && git status --porcelain") == (0, "main")
+
+
+def test_ssh_errors_keep_stderr_for_the_message(monkeypatch):
+    seen = _fake_ssh(monkeypatch, 1, "partial\n", "fatal: not a git repository\n")
+    rc, out = deploy_pi.ssh_runner("pi5a", "~/language_learning")("git status")
+    assert rc == 1 and "partial" in out and "fatal: not a git repository" in out
+    assert seen["args"][-1] == "cd ~/language_learning && git status"
