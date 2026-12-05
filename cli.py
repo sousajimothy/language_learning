@@ -67,6 +67,7 @@ from german_pipeline import srs as srs_mod
 from german_pipeline import sessions as sessions_mod
 from german_pipeline import contrast as contrast_mod
 from german_pipeline import explainers as explainers_mod
+from german_pipeline import languages as languages_mod
 from german_pipeline import sep_verbs as sep_verbs_mod
 
 app = typer.Typer(
@@ -1664,6 +1665,13 @@ def _freeze_text(st: "streak_mod.Streak") -> str:
     return streak_mod.freeze_message(st)
 
 
+def _check_language(language: str) -> None:
+    if language not in languages_mod.codes():
+        typer.echo(f"❌ Unknown language '{language}'. Known: {', '.join(languages_mod.codes())}.",
+                   err=True)
+        raise typer.Exit(code=1)
+
+
 def _goal_line(g: "goals_mod.GoalStatus", st: "streak_mod.Streak") -> str:
     """Start-of-session line: today's goal and the streak freezes."""
     head = "🎯 Daily goal met" if g.met else "🎯 Daily goal"
@@ -2683,25 +2691,32 @@ def plan_cmd(
     source: Optional[str] = typer.Option(None, "--source", help="Exact source, e.g. 'word_trees'."),
     source_prefix: Optional[str] = typer.Option(None, "--source-prefix",
                                                 help="Source prefix, e.g. 'pipeline:'."),
+    language: str = typer.Option(languages_mod.DEFAULT, "--language",
+                                 help="Language of the plan, e.g. 'de' or 'fr'."),
 ) -> None:
     """Show today's plan without practising: done, left and the next days.
 
-    Same plan as ``practice``, the Practice page and ``GET /queue``.
+    Same plan as ``practice``, the Practice page and ``GET /queue``.  Each
+    language has its own plan, daily goal and new-word cap.
     """
     if source and source_prefix:
         typer.echo("❌ --source and --source-prefix are mutually exclusive.", err=True)
         raise typer.Exit(code=1)
+    _check_language(language)
     if not db.exists():
         typer.echo(f"❌ DB not found: {db}  (run `python cli.py init` first)", err=True)
         raise typer.Exit(code=1)
     con = storage.connect(db)
     try:
         storage.init_db(con)
-        plan = daily_plan.today_plan(con, source=source, source_prefix=source_prefix)
+        plan = daily_plan.today_plan(con, source=source, source_prefix=source_prefix,
+                                     language=language)
     finally:
         con.close()
 
     label = _plan_label(source, source_prefix)
+    if language != languages_mod.DEFAULT:
+        label = f"{languages_mod.get(language).name} · {label}"
     typer.echo(f"{label[0].upper() + label[1:]} · {plan.today:%a %d %b %Y}")
     typer.echo(f"  Reviews:   {plan.reviews_done} done · {plan.reviews_left} left "
                f"(daily goal {plan.goal})")
@@ -2728,23 +2743,38 @@ def goal_cmd(
     ),
     db: Path = typer.Option(_DEFAULT_DB, "--db", help="Path to the SQLite database file.",
                             show_default=True),
+    language: str = typer.Option(languages_mod.DEFAULT, "--language",
+                                 help="Language whose goal to show or set, e.g. 'de' or 'fr'."),
+    new_per_day: Optional[int] = typer.Option(
+        None, "--new-per-day",
+        help=f"Also set the language's new-word cap ({daily_plan.NEW_PER_DAY_RANGE[0]}–"
+             f"{daily_plan.NEW_PER_DAY_RANGE[1]}).",
+    ),
 ) -> None:
     """Show today's goal, the streak and streak freezes; or set the daily goal.
 
     The goal is the daily review goal of today's plan (also set under
-    "Daily goal" on the Practice page).  Meeting it 3 days in a row earns a
-    streak freeze (up to 2); a day without practice uses one automatically.
+    "Daily goal" on the Practice page).  Each language has its own goal and
+    new-word cap (``--language``); the streak and XP are shared.  Meeting a
+    goal 3 days in a row (in any language) earns a streak freeze (up to 2);
+    a day without practice uses one automatically.
     """
+    _check_language(language)
     if not db.exists():
         typer.echo(f"❌ DB not found: {db}  (run `python cli.py init` first)", err=True)
         raise typer.Exit(code=1)
     con = storage.connect(db)
     try:
         storage.init_db(con)
-        if new_goal is not None:
-            s = daily_plan.set_settings(con, goal=new_goal)
-            typer.echo(f"✅ Daily goal set to {s.goal}.")
-        g = goals_mod.status(con)
+        name = "" if language == languages_mod.DEFAULT else f" ({languages_mod.get(language).name})"
+        if new_goal is not None or new_per_day is not None:
+            s = daily_plan.set_settings(con, goal=new_goal, new_per_day=new_per_day,
+                                        language=language)
+            if new_goal is not None:
+                typer.echo(f"✅ Daily goal{name} set to {s.goal}.")
+            if new_per_day is not None:
+                typer.echo(f"✅ New words per day{name} set to {s.new_per_day}.")
+        g = goals_mod.status(con, language=language)
         st = streak_mod.get_streak(con)
     finally:
         con.close()

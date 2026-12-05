@@ -23,7 +23,9 @@ Endpoints (JSON):
   with a ready-to-show ``message``.  ``xp`` is the total XP, level and XP
   earned today (issue #12, ``xp.get_progress``).  ``goal`` is today's daily
   goal and progress (issue #35, ``goals.status``); the streak block carries
-  the streak freezes.
+  the streak freezes.  ``language`` (issue #102, default ``de``) picks the
+  language: its plan, daily goal and new-word cap.  The streak and XP are
+  shared by all languages.
 * ``POST /answers`` — grade one answer, save it to ``attempts`` and update
   the review schedule (``grade.grade`` + ``storage.record_attempt``).  The
   reply has a feedback ``note`` for typos and umlaut/ß slips
@@ -240,6 +242,7 @@ class AnswerXp(BaseModel):
 
 class Queue(BaseModel):
     date: str
+    language: str = Field(description="The language of this plan and goal (issue #102).")
     count: int
     due_count: int
     extra: bool = Field(description="True for 'keep going' items beyond today's plan.")
@@ -260,6 +263,9 @@ class AnswerIn(BaseModel):
         None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
         description="Practice session this answer belongs to (issue #17); the client makes "
                     "one id per session. Answers without one are not compared.")
+    language: Optional[str] = Field(
+        None, description="The language being practised (issue #102). The answer counts towards "
+                          "its item's language's goal; a different language is refused.")
 
 
 TreeKind = Literal["de-en", "en-de", "cloze"]
@@ -630,6 +636,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         n: Optional[int] = Query(None, ge=1, le=200,
                                  description="Max drills. Default: all of today's plan; 20 with extra."),
         mode: Mode = Query("mixed", description="Drill types, as in the Practice page."),
+        language: str = Query(languages.DEFAULT,
+                              description="Language of the plan and goal, e.g. 'de' or 'fr'."),
         extra: bool = Query(False, description="'Keep going': optional items beyond today's plan."),
         source: Optional[str] = Query(None, description="Exact source, e.g. 'word_trees'."),
         source_prefix: Optional[str] = Query(None, description="Source prefix, e.g. 'pipeline:'."),
@@ -644,7 +652,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         """
         if source is not None and source_prefix is not None:
             raise HTTPException(422, "Give at most one of 'source' and 'source_prefix'.")
-        plan = daily.today_plan(con, source=source, source_prefix=source_prefix)
+        _check_language(language)
+        plan = daily.today_plan(con, source=source, source_prefix=source_prefix,
+                                language=language)
         allowed = drills.MODE_ALLOWED_TYPES[mode]
         rng = random.Random(seed)
         out: list[QueueItem] = []
@@ -664,7 +674,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             fetch_n = limit if allowed is None else limit * 3   # some items fit no drill of the mode
             items = storage.select_practice_items(
                 con, fetch_n, source=source, source_prefix=source_prefix,
-                default_pipeline_only=False, seed=seed,
+                default_pipeline_only=False, seed=seed, language=language,
             )
             for item in items:
                 drill = drills.pick_drill_with_pool(item, items, rng, allowed)
@@ -677,7 +687,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             for item in items[:n] if n else items:
                 _add(item, items, drills.pick_plan_drill(item, items, rng, allowed))
 
-        return Queue(date=plan.today.isoformat(), count=len(out),
+        return Queue(date=plan.today.isoformat(), language=language, count=len(out),
                      due_count=sum(i.due for i in out), extra=extra,
                      plan=PlanInfo(**plan.as_dict()),
                      streak=StreakInfo(**streak.get_streak(con, today=plan.today).as_dict()),
@@ -686,6 +696,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                          con, today=plan.today,
                          # The goal covers all sources: reuse the plan only when unfiltered.
                          plan=plan if source is None and source_prefix is None else None,
+                         language=language,
                      ).as_dict()),
                      items=out)
 
@@ -695,6 +706,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         item = _load_item(con, body.vocab_id)
         if item is None:
             raise HTTPException(404, f"No vocab item {body.vocab_id}.")
+        if body.language is not None and body.language != item["language"]:
+            raise HTTPException(422, f"Item {body.vocab_id} is in '{item['language']}', "
+                                     f"not '{body.language}'.")
         return _grade_and_save(con, item, body.drill_type, body.prompt, body.answer,
                                body.latency_ms, body.session_id)
 
@@ -745,7 +759,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             help=exp.instruction(e.exercise.drill_type), topic=exp.title,
         ) for e in explainers.exercise_set(con, exp, n=n, today=today)]
         return ExerciseSet(slug=exp.slug, title=exp.title, count=len(items),
-                           goal=GoalInfo(**goals.status(con, today=today).as_dict()), items=items)
+                           goal=GoalInfo(**goals.status(con, today=today,
+                                                        language=exp.language).as_dict()),
+                           items=items)
 
     @app.post("/explainers/{slug}/answers", response_model=AnswerOut)
     def explainer_answer(slug: str, body: ExerciseAnswerIn,
@@ -961,7 +977,8 @@ def _grade_and_save(con: sqlite3.Connection, item: dict, drill_type: str, prompt
                                                 item.get("language"))
 
     today = srs.today()
-    goal_met_before = goals.met_on(con, today)
+    language = item.get("language") or languages.DEFAULT    # the goal of the item's language (#102)
+    goal_met_before = goals.met_on(con, today, language)
     state = storage.record_attempt(
         con, vocab_id=vocab_id, drill_type=drill_type, prompt=prompt,
         user_answer=user_answer, is_correct=correct, error_tags=tags,
@@ -969,8 +986,8 @@ def _grade_and_save(con: sqlite3.Connection, item: dict, drill_type: str, prompt
     )
     earned = xp.attempt_xp(drill_type, correct, tags)
     total = xp.total_xp(con)
-    goal = goals.status(con, today=today)
-    just_met = not goal_met_before and goals.met_on(con, today)
+    goal = goals.status(con, today=today, language=language)
+    just_met = not goal_met_before and goals.met_on(con, today, language)
     st = streak.get_streak(con, today=today)
     return AnswerOut(
         vocab_id=vocab_id, drill_type=drill_type, correct=correct,
@@ -1001,6 +1018,12 @@ def _topic(item: dict) -> Optional[str]:
     if contrast.is_contrast_item(item):
         return "More natural"
     return explainers.title_for(item)
+
+
+def _check_language(language: str) -> None:
+    if language not in languages.codes():
+        raise HTTPException(422, f"Unknown language '{language}'; "
+                                 f"known: {', '.join(languages.codes())}.")
 
 
 def _load_item(con: sqlite3.Connection, vocab_id: int) -> Optional[dict]:

@@ -16,6 +16,13 @@ two sets, so the only stored state is which days met the goal:
   a new streak starts.
 * Two sessions on one day count once.
 
+Languages (issue #102)
+----------------------
+Practice in any language counts: a practice day is a day with an answer in
+any language, and a goal day is a day on which the daily goal was met in at
+least one language (each language has its own goal, :mod:`goals`).  XP and
+the level are shared too (:mod:`xp`).
+
 Streak freezes (issue #35)
 --------------------------
 * Meeting the daily goal :data:`FREEZE_EVERY` days in a row earns one
@@ -182,11 +189,12 @@ def practice_days(con: sqlite3.Connection) -> set[date]:
 
 
 def goal_days(con: sqlite3.Connection) -> set[date]:
-    """Local days on which the daily goal was met (empty before migration v4)."""
+    """Local days on which the daily goal was met in at least one language
+    (empty before migration v4)."""
     if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_days'"
                    ).fetchone() is None:
         return set()
-    return {date.fromisoformat(d) for (d,) in con.execute("SELECT day FROM goal_days")}
+    return {date.fromisoformat(d) for (d,) in con.execute("SELECT DISTINCT day FROM goal_days")}
 
 
 def get_streak(con: sqlite3.Connection, *, today: Optional[date] = None) -> Streak:

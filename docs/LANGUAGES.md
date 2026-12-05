@@ -43,9 +43,19 @@ In French only nouns shown with `le` or `la` get an article drill: `l'` and `les
 
 Add one module, for example `german_pipeline/languages/es.py`, with `PROFILE = Profile(code="es", ...)`. The registry finds it on its own; `tests/test_language_profiles.py` checks that every module is a profile. Rows of that language get `vocab_items.language = 'es'`.
 
+## Daily goal, streak and XP
+
+Each language has its own plan, daily goal and new-word cap (#102). The streak and XP are shared.
+
+- **Settings.** German keeps the keys it had before (`daily_review_goal`, `new_per_day` in `settings`), so its values carry over unchanged. Another language adds its code: `daily_review_goal:fr`, `new_per_day:fr`. A language without its own values starts from the defaults (`daily.setting_keys`, `get_settings(con, language)`, `set_settings(..., language=)`).
+- **Goal days.** `goal_days` is keyed by day *and* language (schema v7). An answer counts towards the goal of its item's language, and the day is stored for that language once its goal is met. The v7 migration gave every day stored before `'de'`.
+- **Streak.** A day counts as a goal day when the goal was met in at least one language. Practising either language keeps the streak alive, and freezes are earned and used across both: German on Monday, French on Tuesday and German on Wednesday are three goal days in a row. A day where both goals were met still counts once.
+- **XP** is the sum over every answer, in every language.
+- **Welcome back** looks at the gap since the last answer in *that* language: coming back to French after a week of German starts French gently, without new words that day.
+- The API takes `language` on `GET /queue` (its plan and goal; `422` for an unknown code). `POST /answers` counts towards the item's own language; a `language` that does not match the item is refused with `422`. The CLI has `plan --language` and `goal --language [--new-per-day N]`. The Practice page and Home still show German until #103.
+
 ## Still to come in epic #95
 
-- #102: the shared streak and XP, with the daily goal and new-word cap per language.
 - #104: the Grammar hub.
 - #105: French enrichment and pronunciation.
 - #103: the language switch in the phone app, the API and Streamlit. Until then, every screen shows German.

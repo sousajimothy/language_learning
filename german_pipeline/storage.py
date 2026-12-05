@@ -202,14 +202,17 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 """
 
-# Local days on which the daily goal was met (german_pipeline.goals, #35).
-# The streak replays these to earn and use streak freezes (streak.py).
+# Local days on which a language's daily goal was met (german_pipeline.goals,
+# #35; per language since schema v7, #102).  The streak replays these to earn
+# and use streak freezes (streak.py): a day met in any language counts.
 _DDL_GOAL_DAYS = """
 CREATE TABLE IF NOT EXISTS goal_days (
-    day     TEXT PRIMARY KEY,         -- local 'YYYY-MM-DD'
-    goal    INTEGER NOT NULL,         -- that day's goal
-    done    INTEGER NOT NULL,         -- items answered when it was met
-    met_at  TEXT                      -- UTC ISO; NULL when backfilled
+    day      TEXT    NOT NULL,                -- local 'YYYY-MM-DD'
+    language TEXT    NOT NULL DEFAULT 'de',   -- vocab_items.language
+    goal     INTEGER NOT NULL,                -- that day's goal
+    done     INTEGER NOT NULL,                -- items answered when it was met
+    met_at   TEXT,                            -- UTC ISO; NULL when backfilled
+    PRIMARY KEY (day, language)
 );
 """
 
@@ -223,7 +226,7 @@ _ALL_DDL = [
 
 #: Schema version stored in ``PRAGMA user_version``.  Bump it and add a step
 #: to ``_migrate`` when existing DBs need data changes, not just new tables.
-SCHEMA_VERSION: int = 6
+SCHEMA_VERSION: int = 7
 
 #: Language of every row written without one, and the language that queries
 #: filter on when the caller does not say (``docs/LANGUAGES.md``, #100).
@@ -314,6 +317,18 @@ def _migrate(con: sqlite3.Connection) -> None:
         # v6 (#100): the language column (added above) and its index.
         con.execute("CREATE INDEX IF NOT EXISTS idx_vocab_language ON vocab_items(language)")
         version = 6
+    if version < 7:
+        # v7 (#102): the daily goal is per language, so goal_days is keyed by
+        # (day, language).  Days met before were German days.
+        cols = {row[1] for row in con.execute("PRAGMA table_info(goal_days)")}
+        if "language" not in cols:
+            con.execute("ALTER TABLE goal_days RENAME TO goal_days_v6")
+            con.execute(_DDL_GOAL_DAYS)
+            con.execute(
+                "INSERT INTO goal_days (day, language, goal, done, met_at) "
+                f"SELECT day, '{DEFAULT_LANGUAGE}', goal, done, met_at FROM goal_days_v6")
+            con.execute("DROP TABLE goal_days_v6")
+        version = 7
     con.execute(f"PRAGMA user_version = {int(version)}")
 
 
@@ -362,14 +377,23 @@ def record_attempt(
         state = srs.record_answer(
             con, vocab_id, bool(is_correct), on=on, latency_ms=latency_ms,
         )
-        # Daily goal (#35): store the day once this answer meets its goal.
+        # Daily goal (#35): store the day once this answer meets the goal of
+        # its language (#102).
         from german_pipeline import goals   # goals -> daily -> storage
-        goals.record_progress(con, today=on)
+        goals.record_progress(con, today=on, language=item_language(con, vocab_id))
         con.commit()
     except Exception:
         con.rollback()
         raise
     return state
+
+
+def item_language(con: sqlite3.Connection, vocab_id: int) -> str:
+    """``vocab_items.language`` of *vocab_id* (German when unknown or pre-v6)."""
+    if not has_language_column(con):
+        return DEFAULT_LANGUAGE
+    row = con.execute("SELECT language FROM vocab_items WHERE id = ?", (vocab_id,)).fetchone()
+    return (row[0] if row else None) or DEFAULT_LANGUAGE
 
 
 def list_tables(con: sqlite3.Connection) -> list[str]:

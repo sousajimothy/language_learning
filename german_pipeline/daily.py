@@ -32,6 +32,16 @@ The daily goal and new-item cap live in the ``settings`` table
 (:func:`get_settings` / :func:`set_settings`).  Home, Practice, Stats, the
 API and CLI ``practice`` all read today's plan through :func:`today_plan`, so
 their numbers match.
+
+Languages (issue #102)
+----------------------
+Each language has its own plan, daily goal and new-item cap.  German keeps
+the original keys (``daily_review_goal``, ``new_per_day``), so its values
+carry over; another language stores ``daily_review_goal:fr`` and
+``new_per_day:fr`` and starts from the defaults.  Welcome back looks at the
+gap since the last answer *in that language*: coming back to French after a
+week of German starts French gently.  The streak and XP are shared
+(:mod:`streak`, :mod:`xp`).
 """
 
 from __future__ import annotations
@@ -79,12 +89,26 @@ def _has_table(con: sqlite3.Connection, name: str) -> bool:
     ).fetchone() is not None
 
 
-def get_settings(con: sqlite3.Connection) -> Settings:
-    """Daily goal and new-item cap (defaults when unset or no table yet)."""
+def setting_keys(language: Optional[str] = None) -> tuple[str, str]:
+    """``settings`` keys of *language*'s daily goal and new-item cap.
+
+    German (and ``None``) keeps the keys from before #102; another language
+    adds ``:<code>`` (``daily_review_goal:fr``).
+    """
+    language = language or storage.DEFAULT_LANGUAGE
+    if language == storage.DEFAULT_LANGUAGE:
+        return _KEY_GOAL, _KEY_NEW
+    return f"{_KEY_GOAL}:{language}", f"{_KEY_NEW}:{language}"
+
+
+def get_settings(con: sqlite3.Connection, language: Optional[str] = None) -> Settings:
+    """Daily goal and new-item cap of *language* (default German; defaults
+    when unset or no table yet)."""
     if not _has_table(con, "settings"):
         return Settings()
+    key_goal, key_new = setting_keys(language)
     rows = dict(con.execute(
-        "SELECT key, value FROM settings WHERE key IN (?, ?)", (_KEY_GOAL, _KEY_NEW)
+        "SELECT key, value FROM settings WHERE key IN (?, ?)", (key_goal, key_new)
     ).fetchall())
 
     def _int(key: str, default: int, bounds: tuple[int, int]) -> int:
@@ -94,8 +118,8 @@ def get_settings(con: sqlite3.Connection) -> Settings:
             return default
 
     return Settings(
-        goal=_int(_KEY_GOAL, DEFAULT_GOAL, GOAL_RANGE),
-        new_per_day=_int(_KEY_NEW, DEFAULT_NEW_PER_DAY, NEW_PER_DAY_RANGE),
+        goal=_int(key_goal, DEFAULT_GOAL, GOAL_RANGE),
+        new_per_day=_int(key_new, DEFAULT_NEW_PER_DAY, NEW_PER_DAY_RANGE),
     )
 
 
@@ -104,11 +128,14 @@ def set_settings(
     *,
     goal: Optional[int] = None,
     new_per_day: Optional[int] = None,
+    language: Optional[str] = None,
 ) -> Settings:
-    """Store the daily goal and/or new-item cap (clamped).  Commits."""
+    """Store *language*'s daily goal and/or new-item cap (clamped; default
+    German).  Commits."""
     con.execute(storage.DDL_SETTINGS)
-    for key, value, bounds in ((_KEY_GOAL, goal, GOAL_RANGE),
-                               (_KEY_NEW, new_per_day, NEW_PER_DAY_RANGE)):
+    key_goal, key_new = setting_keys(language)
+    for key, value, bounds in ((key_goal, goal, GOAL_RANGE),
+                               (key_new, new_per_day, NEW_PER_DAY_RANGE)):
         if value is not None:
             con.execute(
                 "INSERT INTO settings (key, value) VALUES (?, ?) "
@@ -116,7 +143,7 @@ def set_settings(
                 (key, str(_clamp(value, bounds))),
             )
     con.commit()
-    return get_settings(con)
+    return get_settings(con, language)
 
 
 # ---------------------------------------------------------------------------
@@ -224,11 +251,18 @@ def interleave(reviews: list[int], new: list[int],
     return out + reviews[r:] + new[n:]
 
 
-def last_active_before(con: sqlite3.Connection, today: date) -> Optional[date]:
-    """Local date of the most recent answer given before *today*."""
+def last_active_before(con: sqlite3.Connection, today: date,
+                       language: Optional[str] = None) -> Optional[date]:
+    """Local date of the most recent answer given before *today* (in
+    *language* when given, else in any language)."""
     start_local = datetime.combine(today, time.min).astimezone()
     cutoff = start_local.astimezone(timezone.utc).replace(microsecond=0).isoformat()
-    ts = con.execute("SELECT MAX(ts) FROM attempts WHERE ts < ?", (cutoff,)).fetchone()[0]
+    if language is not None and storage.has_language_column(con):
+        ts = con.execute(
+            "SELECT MAX(a.ts) FROM attempts a JOIN vocab_items v ON v.id = a.vocab_id "
+            "WHERE a.ts < ? AND v.language = ?", (cutoff, language)).fetchone()[0]
+    else:
+        ts = con.execute("SELECT MAX(ts) FROM attempts WHERE ts < ?", (cutoff,)).fetchone()[0]
     return srs.local_date_of(ts) if ts else None
 
 
@@ -275,11 +309,12 @@ def today_plan(
 ) -> TodayPlan:
     """Build today's plan for the items matching the source filter.
 
-    Default: all sources, German items only (*language*, #100).  Reads only (needs the ``review_state`` table,
+    Default: all sources, German items only (*language*, #100), with that
+    language's goal and new-item cap (#102; German's for ``None``).  Reads only (needs the ``review_state`` table,
     which :func:`storage.init_db` creates; without it every item is new).
     """
     today = today or srs.today()
-    settings = settings or get_settings(con)
+    settings = settings or get_settings(con, language)
     goal = settings.goal
     today_iso = today.isoformat()
     frag, params, _ = storage.vocab_filter(con, source, source_prefix, default_pipeline_only,
@@ -296,7 +331,7 @@ def today_plan(
         rows = [(r[0], None, None, None, None) for r in con.execute(
             f"SELECT v.id, NULL FROM vocab_items v WHERE {frag}", params)]
 
-    gap_last = last_active_before(con, today)
+    gap_last = last_active_before(con, today, language)
     gap_days = (today - gap_last).days if gap_last else None
     welcome_back = gap_days is not None and gap_days >= WELCOME_BACK_GAP_DAYS
     new_cap = 0 if welcome_back else settings.new_per_day
