@@ -41,6 +41,13 @@ to save reach the DB.
 Tone (issue #59, non-punitive): the tutor encourages and explains; a
 correction is "a more natural way to say it", recast in the reply, never
 "wrong" or "a mistake", and nothing is counted.
+
+Languages (issue #119): every step takes ``language`` (default German, which
+works exactly as before: same prompt, same matching).  In French the prompt
+is built from the profile (:func:`system_prompt`) at the learner's level
+(:func:`learner_level`), the words used are found with the French Reader's
+rules (verb tables, elision; :func:`used_ids`), and saved corrections are
+French contrast cards.
 """
 
 from __future__ import annotations
@@ -54,7 +61,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Iterable, Optional, Sequence
 
-from german_pipeline import chat_import, contrast, phrases, reader, srs
+from german_pipeline import chat_import, contrast, fr_verbs, languages, phrases, reader, srs
 
 log = logging.getLogger(__name__)
 
@@ -62,8 +69,7 @@ log = logging.getLogger(__name__)
 SOURCE = "pipeline:tutor"
 #: ``examples.style_tag`` of a correction's corrected sentence.
 EXAMPLE_STYLE = "tutor"
-#: ``vocab_items.language`` of the conversation (German; French comes with
-#: #119).
+#: ``vocab_items.language`` of a conversation that does not say (German).
 LANGUAGE = "de"
 #: ``llm`` purpose of a tutor turn (``OPENAI_MODEL``): corrections need the
 #: better model more than speed.
@@ -91,8 +97,17 @@ MAX_TOPIC = 80
 #: Days of answers that count for "weak".
 WEAK_WINDOW_DAYS = 60
 
-#: Suggested topics on the phone (free text is allowed too).
-TOPICS: tuple[str, ...] = ("Alltag", "Arbeit", "Wochenende", "Essen & Trinken", "Reisen", "Familie & Freunde")
+#: Suggested topics on the phone (free text is allowed too): German; every
+#: language's are in its profile (``tutor_topics``, :func:`topics`).
+TOPICS: tuple[str, ...] = languages.get(LANGUAGE).tutor_topics
+
+#: CEFR levels, lowest first (an item's level comes from its source,
+#: ``enrich.item_level``: ``cefr:fr:A1``).
+LEVELS: tuple[str, ...] = ("A1", "A2", "B1", "B2", "C1", "C2")
+#: Practised words of a level before it counts as the learner's level.
+LEVEL_MIN_WORDS = 20
+#: The level when no practised word names one.
+DEFAULT_LEVEL = "A1"
 
 _MAX_TARGET_WORDS = 3          # longer entries are sentences, not words to use
 _MAX_TARGET_CHARS = 40
@@ -140,9 +155,10 @@ def _eligible(item: dict) -> bool:
     return len(de) <= _MAX_TARGET_CHARS and len(de.split()) <= _MAX_TARGET_WORDS
 
 
-def _load(con: sqlite3.Connection) -> dict[int, dict]:
-    """Eligible items by id (``reader.load_items``: no exercises, no cards)."""
-    return {it["id"]: it for it in reader.load_items(con, LANGUAGE) if _eligible(it)}
+def _load(con: sqlite3.Connection, language: str = LANGUAGE) -> dict[int, dict]:
+    """Eligible items of *language* by id (``reader.load_items``: no
+    exercises, no cards)."""
+    return {it["id"]: it for it in reader.load_items(con, language) if _eligible(it)}
 
 
 def _target(item: dict, reason: str) -> Target:
@@ -160,9 +176,10 @@ def _sample(ids: list[int], k: int, rng: random.Random, spread: int = 2) -> list
 
 
 def pick_targets(con: sqlite3.Connection, n: int = DEFAULT_TARGETS, *,
-                 today: Optional[date] = None, rng: Optional[random.Random] = None) -> list[Target]:
-    """Up to *n* words for a conversation: about half due today (most at risk
-    first), then weak ones (lowest accuracy in the last
+                 today: Optional[date] = None, rng: Optional[random.Random] = None,
+                 language: str = LANGUAGE) -> list[Target]:
+    """Up to *n* words of *language* for a conversation: about half due today
+    (most at risk first), then weak ones (lowest accuracy in the last
     :data:`WEAK_WINDOW_DAYS` days), then more due ones, then other words in
     boxes below ``srs.KNOWN_BOX``.  Reads only."""
     from german_pipeline import daily, storage
@@ -171,14 +188,14 @@ def pick_targets(con: sqlite3.Connection, n: int = DEFAULT_TARGETS, *,
     n = max(lo, min(hi, int(n)))
     rng = rng or random.Random()
     today = today or srs.today()
-    items = _load(con)
+    items = _load(con, language)
 
-    plan = daily.today_plan(con, today=today)
+    plan = daily.today_plan(con, today=today, language=language)
     due = [v for v in plan.review_ids if v in items]
     cutoff = (datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc)
               - timedelta(days=WEAK_WINDOW_DAYS)).isoformat()
     weak = [r["id"] for r in storage.query_worst_items(
-        con, cutoff, 60, default_pipeline_only=False, min_attempts=1)
+        con, cutoff, 60, default_pipeline_only=False, min_attempts=1, language=language)
         if r["acc_window"] < 1.0 and r["id"] in items]
     learning = sorted((it for it in items.values()
                        if it.get("box") is not None and it["box"] < srs.KNOWN_BOX),
@@ -204,9 +221,10 @@ def pick_targets(con: sqlite3.Connection, n: int = DEFAULT_TARGETS, *,
     return chosen[:n]
 
 
-def load_targets(con: sqlite3.Connection, ids: Sequence[int]) -> list[Target]:
-    """The targets for *ids* (in that order), skipping unknown or unusable ids."""
-    items = _load(con)
+def load_targets(con: sqlite3.Connection, ids: Sequence[int], language: str = LANGUAGE) -> list[Target]:
+    """The targets for *ids* (in that order), skipping unknown or unusable ids
+    and words of another language."""
+    items = _load(con, language)
     out, seen = [], set()
     for vid in ids:
         if vid in items and vid not in seen:
@@ -218,6 +236,33 @@ def load_targets(con: sqlite3.Connection, ids: Sequence[int]) -> list[Target]:
 def _is_due(item: dict) -> bool:
     due = item.get("due_date")
     return bool(due) and due <= srs.today().isoformat()
+
+
+def topics(language: str = LANGUAGE) -> tuple[str, ...]:
+    """Suggested topics for a chat in *language* (its profile)."""
+    return languages.get(language).tutor_topics or TOPICS
+
+
+def learner_level(con: sqlite3.Connection, language: str = LANGUAGE) -> str:
+    """The learner's CEFR level in *language*, from the words they have
+    practised (a review state) whose source names a level: the highest level
+    with at least :data:`LEVEL_MIN_WORDS` of them, otherwise the lowest level
+    among them, and :data:`DEFAULT_LEVEL` when none names a level.  Reads only."""
+    from german_pipeline import enrich      # lazily: the tutor needs nothing else from it
+
+    counts = dict.fromkeys(LEVELS, 0)
+    for (source,) in con.execute(
+            "SELECT v.source FROM vocab_items v JOIN review_state r ON r.vocab_id = v.id "
+            "WHERE v.language = ? AND (v.source IS NULL OR v.source NOT LIKE 'explainer:%') "
+            "AND COALESCE(v.word_type, '') <> ?", (language, contrast.WORD_TYPE)):
+        level = enrich.item_level({"source": source})
+        if level in counts:
+            counts[level] += 1
+    reached = [lv for lv in LEVELS if counts[lv] >= LEVEL_MIN_WORDS]
+    if reached:
+        return reached[-1]
+    seen = [lv for lv in LEVELS if counts[lv]]
+    return seen[0] if seen else DEFAULT_LEVEL
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +284,7 @@ def _matched(lex: "reader.Lexicon", text: str) -> set[int]:
     """vocab_ids of *lex* found in *text*: the Reader's matching (inflected
     and split forms), and lower-case nouns too (people type that way on a
     phone)."""
-    tokens, _ = reader.tokenize(text)
+    tokens, _ = reader.tokenize(text, lex.language)
     reader.analyse_tokens(tokens, lex)
     found = set()
     for t in tokens:
@@ -253,7 +298,50 @@ def _matched(lex: "reader.Lexicon", text: str) -> set[int]:
     return found
 
 
-def used_ids(con_or_items, targets: Sequence[Target], text: str) -> list[int]:
+#: Small words a French phrase does not need written out to count as used
+#: ("avoir besoin de" is used in "j'en ai besoin").
+_FR_PHRASE_SKIP = frozenset("le la les l' un une des du de d' au aux à en y se s' me m' te t'".split())
+_FR_ALT_EDGES = " .!?\"'«»:"
+
+
+def _fr_phrase(item: dict) -> Optional[str]:
+    """The words of a French item that is more than one word (its first
+    alternative without the article or *se*: "se souvenir de" → "souvenir
+    de"), or ``None`` for a single word."""
+    s = _display(item).split("=")[0]
+    if (item.get("word_type") or "").lower() != "phrase":
+        alts = (reader._SPLIT_ALTS if reader.kind_of(item, "fr") in ("noun", "verb", "adjective")
+                else reader._SPLIT_ALTS_NARROW)
+        s = alts.split(s)[0]
+    s = reader._strip_article(s.strip(_FR_ALT_EDGES), "fr")
+    s = reader._REFLEXIVE_FR_RE.sub("", s).strip()
+    return s if " " in s else None
+
+
+def _fr_phrase_used(phrase: str, text: str, *, verb: bool) -> bool:
+    """All the words of the French *phrase* that matter in one sentence of
+    *text*, in any order: the first word of a verb in any form (the verb
+    tables: "ai" for "avoir"), the others as written or with their plural
+    and feminine forms.  Articles, *de*, *à*, *en*, *se* … are left out."""
+    words = [reader.norm(t.text, "fr") for t in reader.tokenize(phrase, "fr")[0] if t.kind == "word"]
+    need: list[set[str]] = []
+    for i, w in enumerate(words):
+        if w in _FR_PHRASE_SKIP:
+            continue
+        forms = {w} | reader.fr_adjective_forms(w)
+        if i == 0 and verb:
+            forms |= {reader.norm(f, "fr") for f in fr_verbs.forms(w)}
+        need.append(forms)
+    if not need:
+        return False
+    sentences: dict[int, set[str]] = {}
+    for t in reader.tokenize(text, "fr")[0]:
+        if t.kind == "word":
+            sentences.setdefault(t.sentence, set()).add(reader.norm(t.text, "fr"))
+    return any(all(forms & said for forms in need) for said in sentences.values())
+
+
+def used_ids(con_or_items, targets: Sequence[Target], text: str, language: str = LANGUAGE) -> list[int]:
     """vocab_ids of *targets* used in *text*: inflected and split forms (the
     Reader's matching), lower-case nouns too (people type that way on a
     phone), and multi-word phrases: written out in full, or with all their
@@ -261,26 +349,40 @@ def used_ids(con_or_items, targets: Sequence[Target], text: str) -> list[int]:
     (:func:`phrases.phrase_used`: "den Rhythmus beizubehalten", "ich behalte
     den Rhythmus bei" for "Den Rhythmus beibehalten").
 
+    French (#119): single words with the French Reader's rules (verb tables,
+    elision: "j'ai pris" uses "prendre"); a phrase written out in full, or
+    with its words in one sentence (:func:`_fr_phrase_used`: "j'en ai
+    besoin" for "avoir besoin de").
+
     *con_or_items*: a connection, or the target items as ``reader.load_items``
     returns them (tests)."""
     if not text.strip() or not targets:
         return []
     ids = {t.vocab_id for t in targets}
     if isinstance(con_or_items, sqlite3.Connection):
-        items = [it for it in reader.load_items(con_or_items, LANGUAGE) if it["id"] in ids]
+        items = [it for it in reader.load_items(con_or_items, language) if it["id"] in ids]
     else:
         items = [it for it in con_or_items if it["id"] in ids]
-    found = _matched(reader.build_lexicon(items), text)
+    if language == LANGUAGE:
+        found = _matched(reader.build_lexicon(items), text)
+    else:
+        # A French phrase is not matched by its first word alone ("avoir" in "avoir besoin de").
+        found = _matched(reader.build_lexicon([it for it in items if _fr_phrase(it) is None], language), text)
     said = f" {_words(text)} "
     for it in items:
         if it["id"] in found:
             continue
-        phrase = _words(chat_import.term_key(_display(it)))
+        phrase = _words(chat_import.term_key(_display(it), language))
         if " " in phrase and f" {phrase} " in said:
             found.add(it["id"])
             continue
-        if phrases.phrase_used(_display(it), text):
-            found.add(it["id"])
+        if language == LANGUAGE:
+            if phrases.phrase_used(_display(it), text):
+                found.add(it["id"])
+        else:
+            fr = _fr_phrase(it)
+            if fr and _fr_phrase_used(fr, text, verb=reader.kind_of(it, language) == "verb"):
+                found.add(it["id"])
     return [t.vocab_id for t in targets if t.vocab_id in found]
 
 
@@ -328,6 +430,68 @@ Return one JSON object only:
   ]}}
 """.strip()
 
+#: The prompt for any other language (#119), from its profile: ``language``
+#: and the tutor fragments of ``Profile.prompt``, at the learner's level.
+OTHER_PROMPT = """
+You are a warm, patient {language} tutor chatting by text message with an adult learner
+(their {language} is about {level}; their other languages are English, German and Afrikaans).
+
+Goal: a short, natural conversation in which the learner gets to USE these words from
+their review list ({language} — English):
+{targets}
+
+Topic: {topic}
+
+How to reply:
+- Simple, natural {language} for a learner at about {level}: 1–3 short sentences, at most
+  about 45 words.
+- React to what the learner said, keep it personal and light, then ask ONE question that
+  makes the learner likely to use a word from the list they have not used yet. Prefer a
+  question that calls up the word through context; you may use the word yourself if needed.
+- If the learner writes English or German, or asks how to say something, help briefly in
+  {language} with the English in brackets.
+- {turn_rule}
+
+Corrections (only the learner's LAST message):
+- List real problems: {problems}. Ignore style preferences, missing punctuation and a
+  missing capital letter typed on a phone.
+- One correction per problem, each as small as possible: "wrong" is usually 1–4 words
+  (never the whole sentence) and "right" replaces exactly those words.
+- At most 3, the most useful first. "corrections": [] when the message reads naturally.
+- In your reply, use the natural version casually (recast it). Never say "wrong",
+  "mistake", "error" or "incorrect"; a correction is simply a more natural way to say it.
+
+Return one JSON object only:
+{{"reply": "<your {language} reply>",
+  "reply_en": "<English translation of your reply>",
+  "corrections": [
+    {{"wrong": "<the learner's words, copied exactly from their last message: only the few words that change>",
+      "right": "<the natural replacement for exactly that span>",
+      "sentence": "<the learner's sentence with this and any other corrections applied>",
+      "sentence_en": "<English translation of that sentence>",
+      "note": "<one short, kind English sentence on why, e.g. '{note_example}'>"}}
+  ]}}
+""".strip()
+
+_PROBLEMS = "grammar, gender and agreement, verb forms, word order, word choice, spelling"
+
+
+def system_prompt(language: str = LANGUAGE, level: Optional[str] = None) -> str:
+    """The prompt template for *language* (``{targets}``, ``{topic}`` and
+    ``{turn_rule}`` left to fill in).  German: :data:`SYSTEM_PROMPT`,
+    unchanged; any other language: :data:`OTHER_PROMPT` from its profile at
+    *level* (:data:`DEFAULT_LEVEL` when not given)."""
+    if language == LANGUAGE:
+        return SYSTEM_PROMPT
+    p = languages.get(language).prompt
+    return OTHER_PROMPT.replace("{{", "\x00").replace("}}", "\x01").format(
+        language=p.get("language") or language, level=level or DEFAULT_LEVEL,
+        problems=p.get("tutor_problems") or _PROBLEMS,
+        note_example=p.get("tutor_note_example") or "this verb forms its past tense with a helper verb.",
+        targets="{targets}", topic="{topic}", turn_rule="{turn_rule}",
+    ).replace("\x00", "{{").replace("\x01", "}}")
+
+
 _START = "[start]"
 _FIRST_RULE = ("There is no learner message yet (the user message is \"[start]\"): greet the learner "
                "in one short sentence, set the scene for the topic and ask the first question. "
@@ -344,10 +508,12 @@ class Message:
 
 
 def build_messages(targets: Sequence[Target], topic: str, history: Sequence[Message],
-                   message: Optional[str], *, turn: int, max_turns: int = MAX_TURNS) -> list[dict]:
+                   message: Optional[str], *, turn: int, max_turns: int = MAX_TURNS,
+                   language: str = LANGUAGE, level: Optional[str] = None) -> list[dict]:
     """Chat messages for one call: the system prompt with the words in play,
     the last :data:`HISTORY_WINDOW` history entries and the learner's new
-    *message* (``None`` for the opening)."""
+    *message* (``None`` for the opening).  *language* and *level* pick the
+    prompt (:func:`system_prompt`)."""
     words = "\n".join(f"- {t.de} — {t.en}" for t in targets) or "- (no words: just chat)"
     if message is None:
         rule = _FIRST_RULE
@@ -355,7 +521,7 @@ def build_messages(targets: Sequence[Target], topic: str, history: Sequence[Mess
         rule = _LAST_RULE.format(turn=turn, max_turns=max_turns)
     else:
         rule = _TURN_RULE.format(turn=turn, max_turns=max_turns)
-    system = SYSTEM_PROMPT.format(
+    system = system_prompt(language, level).format(
         targets=words, topic=(topic or "").strip() or "everyday life (choose something friendly)",
         turn_rule=rule)
     msgs = [{"role": "system", "content": system}]
@@ -549,14 +715,16 @@ def learner_turns(history: Sequence[Message]) -> int:
 
 
 def opening(targets: Sequence[Target], topic: str = "", *,
-            complete: Optional[CompleteFn] = None) -> TurnResult:
+            complete: Optional[CompleteFn] = None, language: str = LANGUAGE,
+            level: Optional[str] = None) -> TurnResult:
     """The tutor's first message (one LLM call)."""
-    r = _call(build_messages(targets, topic, [], None, turn=0), "", complete)
+    r = _call(build_messages(targets, topic, [], None, turn=0, language=language, level=level), "", complete)
     return TurnResult(r.reply, r.reply_en, [], [], 0, MAX_TURNS, False)
 
 
 def take_turn(con_or_items, targets: Sequence[Target], topic: str, history: Sequence[Message],
-              message: str, *, complete: Optional[CompleteFn] = None) -> TurnResult:
+              message: str, *, complete: Optional[CompleteFn] = None, language: str = LANGUAGE,
+              level: Optional[str] = None) -> TurnResult:
     """Answer the learner's *message* (one LLM call) and say which target
     words it used.  Raises :class:`TutorFailed`, or ``ValueError`` when the
     conversation already has :data:`MAX_TURNS` learner messages."""
@@ -566,8 +734,9 @@ def take_turn(con_or_items, targets: Sequence[Target], topic: str, history: Sequ
     turn = learner_turns(history) + 1
     if turn > MAX_TURNS:
         raise ValueError("This conversation is finished. Start a new one.")
-    r = _call(build_messages(targets, topic, history, message, turn=turn), message, complete)
-    return TurnResult(r.reply, r.reply_en, r.corrections, used_ids(con_or_items, targets, message),
+    r = _call(build_messages(targets, topic, history, message, turn=turn, language=language, level=level),
+              message, complete)
+    return TurnResult(r.reply, r.reply_en, r.corrections, used_ids(con_or_items, targets, message, language),
                       turn, MAX_TURNS - turn, turn >= MAX_TURNS)
 
 
@@ -575,12 +744,13 @@ def take_turn(con_or_items, targets: Sequence[Target], topic: str, history: Sequ
 # End of the conversation
 # ---------------------------------------------------------------------------
 
-def _saved_cards(con: sqlite3.Connection) -> dict[tuple[str, str], int]:
-    """``{(wrong key, right key): vocab_id}`` for the contrast cards in the DB."""
+def _saved_cards(con: sqlite3.Connection, language: str = LANGUAGE) -> dict[tuple[str, str], int]:
+    """``{(wrong key, right key): vocab_id}`` for the contrast cards of
+    *language* in the DB."""
     out: dict[tuple[str, str], int] = {}
     for vid, de, notes in con.execute(
             "SELECT id, de, notes FROM vocab_items WHERE word_type = ? AND language = ? ORDER BY id",
-            (contrast.WORD_TYPE, LANGUAGE)):
+            (contrast.WORD_TYPE, language)):
         wrong, _ = contrast.parse_notes(notes)
         if wrong and de:
             out.setdefault((_key(wrong), _key(de)), vid)
@@ -614,12 +784,13 @@ def dedupe(corrections: Iterable[Correction]) -> list[Correction]:
 
 
 def summarize(con: sqlite3.Connection, targets: Sequence[Target], history: Sequence[Message],
-              corrections: Iterable[Correction]) -> Summary:
+              corrections: Iterable[Correction], language: str = LANGUAGE) -> Summary:
     """Words used across the learner's messages, and the corrections without
-    duplicates, each with ``saved_id`` when it is already a card.  Reads only."""
+    duplicates, each with ``saved_id`` when it is already a card of
+    *language*.  Reads only."""
     text = "\n".join(m.text for m in history if m.role == "learner")
-    used = used_ids(con, targets, text)
-    saved = _saved_cards(con)
+    used = used_ids(con, targets, text, language)
+    saved = _saved_cards(con, language)
     out = [SummaryCorrection(**c.as_dict(), saved_id=saved.get(c.key)) for c in dedupe(corrections)]
     return Summary(used, [t.vocab_id for t in targets if t.vocab_id not in used], out,
                    learner_turns(history))
@@ -637,16 +808,18 @@ class SaveResult:
         return asdict(self)
 
 
-def save(con: sqlite3.Connection, corrections: Iterable[Correction]) -> list[SaveResult]:
-    """Save *corrections* as contrast cards (one row each, source
+def save(con: sqlite3.Connection, corrections: Iterable[Correction],
+         language: str = LANGUAGE) -> list[SaveResult]:
+    """Save *corrections* as contrast cards of *language* (one row each, source
     :data:`SOURCE`, ``word_type = "correction"``, the corrected sentence as
     the example with ``cloze`` = the natural form).  A correction already
-    saved (same wrong and right) is reported as a duplicate.  Commits."""
+    saved (same wrong and right, same language) is reported as a duplicate.
+    Commits."""
     from german_pipeline import ingest_export, storage
 
     results: list[SaveResult] = []
     for c in dedupe(corrections):
-        saved = _saved_cards(con)
+        saved = _saved_cards(con, language)
         if c.key in saved:
             results.append(SaveResult(c.wrong, c.right, False, True, saved[c.key]))
             continue
@@ -654,7 +827,7 @@ def save(con: sqlite3.Connection, corrections: Iterable[Correction]) -> list[Sav
         # Never update an unrelated item that happens to have the same German + English.
         existing = {ingest_export.normalize_key(d or "") + "\x00" + ingest_export.normalize_key(e or "")
                     for d, e in con.execute("SELECT COALESCE(NULLIF(de_mit_artikel, ''), de), en "
-                                            "FROM vocab_items WHERE language = ?", (LANGUAGE,))}
+                                            "FROM vocab_items WHERE language = ?", (language,))}
         if ingest_export.normalize_key(c.right) + "\x00" + ingest_export.normalize_key(en) in existing:
             en = f"{en} (instead of “{c.wrong}”)"
         approved = [chat_import.TriageItem(line=c.original or c.sentence or c.wrong, speaker="me",
@@ -663,11 +836,11 @@ def save(con: sqlite3.Connection, corrections: Iterable[Correction]) -> list[Sav
         enriched = [{"deutsch": c.right, "deutsch_mit_artikel": c.right, "englisch": en,
                      "afrikaans": "", "hinweise": c.note}]
         rows = chat_import.build_rows(approved, enriched)   # notes: "<note> · instead of: <wrong>"
-        ingest_export.upsert_vocab_items(con, rows, SOURCE, LANGUAGE)  # commits
+        ingest_export.upsert_vocab_items(con, rows, SOURCE, language)  # commits
         row = rows[0]
         found = con.execute("SELECT id FROM vocab_items WHERE de_mit_artikel = ? AND en = ? "
                             "AND language = ? ORDER BY id DESC LIMIT 1",
-                            (row["de_mit_artikel"], row["en"], LANGUAGE)).fetchone()
+                            (row["de_mit_artikel"], row["en"], language)).fetchone()
         if found is None:                                     # pragma: no cover - upsert always writes
             raise RuntimeError("The correction was not saved.")
         vid = found[0]

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <title>Deutsch · Tutor</title>
-  <meta name="description" content="A short chat in German with an AI tutor that uses your due and weak words.">
+  <title>Lingua · Tutor</title>
+  <meta name="description" content="A short chat in German or French with an AI tutor that uses your due and weak words.">
   <meta name="theme-color" content="#f7f3ec" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#15130f" media="(prefers-color-scheme: dark)">
   <meta name="mobile-web-app-capable" content="yes">
@@ -23,6 +23,11 @@
     try {
       var t = localStorage.getItem('phone.theme');
       if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {}
+    // The language picked on the home screen (#119): its name in the title.
+    try {
+      var n = localStorage.getItem('phone.language.name');
+      document.title = (n || 'Deutsch') + ' · Tutor';
     } catch (e) {}
   </script>
 </head>

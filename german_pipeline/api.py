@@ -8,8 +8,7 @@ Endpoints (JSON).  The language (issue #103): ``/queue``, ``/sessions``,
 query parameter ``lang`` (or its older name ``language``), e.g. ``?lang=fr``;
 ``POST /answers`` takes it in the body.  Without it, German: clients that do
 not send it work as before.  The Reader reads German and French (issue
-#115); the tutor refuses any language but German with a 422 for now
-(French: issue #119).
+#115), and the tutor chats in both (issue #119).
 
 * ``GET  /health``  — DB path, schema version and the deployed commit
   (``$APP_COMMIT``, set when the Docker image is built).  503 when the DB
@@ -574,7 +573,7 @@ class TutorCorrection(BaseModel):
 class TutorStartOut(BaseModel):
     topic: str
     targets: list[TutorTarget]
-    reply: str = Field(description="The tutor's first message (German).")
+    reply: str = Field(description="The tutor's first message (in the chat's language).")
     reply_en: str = ""
     max_turns: int = Field(description="Learner messages in a conversation.")
     topics: list[str] = Field(description="Suggested topics.")
@@ -965,8 +964,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def _tutor_failed(exc: tutor.TutorFailed) -> HTTPException:
         return HTTPException(503 if exc.kind == "config" else 502, str(exc))
 
-    def _targets(con: sqlite3.Connection, ids: list[int]) -> list[tutor.Target]:
-        targets = tutor.load_targets(con, ids)
+    def _targets(con: sqlite3.Connection, ids: list[int], language: str) -> list[tutor.Target]:
+        targets = tutor.load_targets(con, ids, language)
         if not targets:
             raise HTTPException(422, "None of these words can be used in a conversation.")
         return targets
@@ -977,59 +976,72 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def _corrections(cs: list[TutorCorrection]) -> list[tutor.Correction]:
         return [tutor.Correction(**c.model_dump()) for c in cs]
 
-    @app.post("/tutor/start", response_model=TutorStartOut, dependencies=[Depends(german_only)])
-    def tutor_start(body: TutorStartIn, con: sqlite3.Connection = Depends(get_con)) -> TutorStartOut:
-        """Pick the words in play (due and weak first) and get the tutor's
-        first message (one LLM call).  Reads only."""
-        targets = tutor.pick_targets(con, body.n)
+    def _level(con: sqlite3.Connection, language: str) -> Optional[str]:
+        # German keeps its own prompt (no level in it).
+        return None if language == tutor.LANGUAGE else tutor.learner_level(con, language)
+
+    @app.post("/tutor/start", response_model=TutorStartOut)
+    def tutor_start(body: TutorStartIn, con: sqlite3.Connection = Depends(get_con),
+                    language: str = Depends(language_param)) -> TutorStartOut:
+        """Pick the words in play (due and weak first, in the chat's language)
+        and get the tutor's first message (one LLM call).  Reads only."""
+        targets = tutor.pick_targets(con, body.n, language=language)
         if not targets:
             raise HTTPException(409, "No words to practise yet: add or practise some words first.")
         try:
-            first = tutor.opening(targets, body.topic)
+            first = tutor.opening(targets, body.topic, language=language, level=_level(con, language))
         except tutor.TutorFailed as exc:
             raise _tutor_failed(exc)
         return TutorStartOut(topic=body.topic.strip(), targets=[TutorTarget(**t.as_dict()) for t in targets],
                              reply=first.reply, reply_en=first.reply_en, max_turns=tutor.MAX_TURNS,
-                             topics=list(tutor.TOPICS))
+                             topics=list(tutor.topics(language)))
 
-    @app.post("/tutor/turn", response_model=TutorTurnOut, dependencies=[Depends(german_only)])
-    def tutor_turn(body: TutorTurnIn, con: sqlite3.Connection = Depends(get_con)) -> TutorTurnOut:
+    @app.post("/tutor/turn", response_model=TutorTurnOut)
+    def tutor_turn(body: TutorTurnIn, con: sqlite3.Connection = Depends(get_con),
+                   language: str = Depends(language_param)) -> TutorTurnOut:
         """The tutor's reply to the learner's message, with corrections and the
         target words used (one LLM call).  Reads only."""
-        targets = _targets(con, body.targets)
+        targets = _targets(con, body.targets, language)
         try:
-            res = tutor.take_turn(con, targets, body.topic, _history(body.history), body.message)
+            res = tutor.take_turn(con, targets, body.topic, _history(body.history), body.message,
+                                  language=language, level=_level(con, language))
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         except tutor.TutorFailed as exc:
             raise _tutor_failed(exc)
         return TutorTurnOut(**res.as_dict())
 
-    @app.post("/tutor/finish", response_model=TutorFinishOut, dependencies=[Depends(german_only)])
-    def tutor_finish(body: TutorFinishIn, con: sqlite3.Connection = Depends(get_con)) -> TutorFinishOut:
+    @app.post("/tutor/finish", response_model=TutorFinishOut)
+    def tutor_finish(body: TutorFinishIn, con: sqlite3.Connection = Depends(get_con),
+                     language: str = Depends(language_param)) -> TutorFinishOut:
         """Words used over the whole conversation and the corrections without
         duplicates, each marked when it is already saved.  No LLM call; reads only."""
-        s = tutor.summarize(con, _targets(con, body.targets), _history(body.history),
-                            _corrections(body.corrections))
+        s = tutor.summarize(con, _targets(con, body.targets, language), _history(body.history),
+                            _corrections(body.corrections), language)
         return TutorFinishOut(**s.as_dict())
 
-    @app.post("/tutor/save", response_model=TutorSaveOut, dependencies=[Depends(german_only)])
-    def tutor_save(body: TutorSaveIn, con: sqlite3.Connection = Depends(get_con)) -> TutorSaveOut:
-        """Save the ticked corrections as contrast cards (new items in the
-        daily plan).  Corrections already saved are reported, not re-added."""
-        results = tutor.save(con, _corrections(body.corrections))
+    @app.post("/tutor/save", response_model=TutorSaveOut)
+    def tutor_save(body: TutorSaveIn, con: sqlite3.Connection = Depends(get_con),
+                   language: str = Depends(language_param)) -> TutorSaveOut:
+        """Save the ticked corrections as contrast cards of the chat's language
+        (new items in its daily plan).  Corrections already saved are
+        reported, not re-added."""
+        results = tutor.save(con, _corrections(body.corrections), language)
         return TutorSaveOut(added=sum(r.added for r in results), duplicates=sum(r.duplicate for r in results),
                             results=[TutorSaved(**r.as_dict()) for r in results])
 
-    @app.get("/tutor/cards", response_model=list[QueueItem], dependencies=[Depends(german_only)])
+    @app.get("/tutor/cards", response_model=list[QueueItem])
     def tutor_cards(ids: str = Query(..., pattern=r"^\d+(,\d+){0,29}$",
                                      description="Comma-separated vocab_ids from /tutor/save."),
-                    con: sqlite3.Connection = Depends(get_con)) -> list[QueueItem]:
+                    con: sqlite3.Connection = Depends(get_con),
+                    language: str = Depends(language_param)) -> list[QueueItem]:
         """The contrast-card drills for these items, to practise them now.
-        Items that are not contrast cards are left out.  Reads only."""
+        Items that are not contrast cards of the language are left out.  Reads only."""
         out = []
         for vid in dict.fromkeys(int(i) for i in ids.split(",")):
             item = _load_item(con, vid)
+            if item and (item.get("language") or languages.DEFAULT) != language:
+                item = None
             drill = contrast.make_drill(item) if item else None
             if drill is None:
                 continue
@@ -1166,16 +1178,6 @@ def optional_language_param(
         language: Optional[str] = Query(None, description=_LANGUAGE_HELP)) -> Optional[str]:
     """As :func:`language_param`, but ``None`` (every language) when neither is given."""
     return _resolve_language(lang, language, default=None)
-
-
-GERMAN_ONLY = ("The AI tutor is German only for now; "
-               "French comes with issue #119.")
-
-
-def german_only(language: str = Depends(language_param)) -> None:
-    """Tutor endpoints: any language but German is refused clearly."""
-    if language != languages.DEFAULT:
-        raise HTTPException(422, GERMAN_ONLY)
 
 
 def _load_item(con: sqlite3.Connection, vocab_id: int) -> Optional[dict]:

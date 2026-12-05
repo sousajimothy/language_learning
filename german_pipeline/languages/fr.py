@@ -101,7 +101,13 @@ PROFILE = Profile(
         "levels": "CEFR levels A1 to B2",
         "key_word": "francais",
         "key_word_article": "francais_avec_article",
+        # AI tutor (#119): what to correct, and an example of a kind note.
+        "tutor_problems": ("grammar, gender and agreement, verb forms (tense, auxiliary être or avoir), "
+                           "elision, word order, word choice, spelling and accents"),
+        "tutor_note_example": "aller forms its passé composé with être.",
     },
+    tutor_topics=("La vie quotidienne", "Le travail", "Le week-end", "Manger et boire", "Les voyages",
+                  "La famille et les amis"),
     elides=("le", "la"),
     elided="l'",
     h_aspire=H_ASPIRE,

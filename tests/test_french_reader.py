@@ -331,4 +331,4 @@ def test_phone_reader_sends_the_language():
 
 def test_phone_home_shows_the_reader_for_every_language():
     js = (PHONE / "app.js").read_text(encoding="utf-8")
-    assert "const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [readerLink];" in js
+    assert "const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [tutorLink, readerLink];" in js

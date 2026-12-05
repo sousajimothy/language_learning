@@ -121,6 +121,8 @@ class Profile:
     #: ``levels`` (level wording), ``key_word`` / ``key_word_article``
     #: (JSON keys of the word and its dictionary form).
     prompt: dict[str, str] = field(default_factory=dict)
+    #: Suggested topics of an AI tutor chat, in the language (``tutor``, #119).
+    tutor_topics: tuple[str, ...] = ()
 
     #: Elision (French): a short article that becomes ``elided`` before a
     #: vowel sound ("le" → "l'").  Empty: the language does not elide.

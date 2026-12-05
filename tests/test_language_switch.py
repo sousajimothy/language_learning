@@ -23,7 +23,6 @@ import ui_utils
 
 DE_IDS = range(1, 13)          # German items 1–12
 FR_IDS = range(31, 43)         # French items 31–42
-PUNITIVE = ("reset", "lost", "missed", "broke", "overdue", "fail")
 
 
 @pytest.fixture
@@ -133,19 +132,16 @@ def test_grammar_and_explainers_take_lang(db):
     assert only_fr == [] and everything
 
 
-# The Reader reads French since #115 (tests/test_french_reader.py).
-@pytest.mark.parametrize("method, path, body", [
-    ("post", "/tutor/start", {"topic": "food"}),
-    ("post", "/tutor/finish", {"targets": [31], "history": [], "corrections": []}),
-    ("post", "/tutor/save", {"corrections": []}),
-    ("get", "/tutor/cards?ids=31", None),
-])
-def test_tutor_says_clearly_it_is_german_only(db, method, path, body):
-    sep = "&" if "?" in path else "?"
+# The Reader reads French since #115 (tests/test_french_reader.py) and the
+# tutor chats in French since #119 (tests/test_french_tutor.py).
+def test_tutor_takes_lang(db):
     with TestClient(api.create_app(db)) as c:
-        r = getattr(c, method)(f"{path}{sep}lang=fr", **({"json": body} if body else {}))
-    assert r.status_code == 422 and r.json()["detail"] == api.GERMAN_ONLY
-    assert not any(w in api.GERMAN_ONLY.lower() for w in PUNITIVE)
+        fr = c.post("/tutor/finish?lang=fr", json={"targets": [31], "history": [], "corrections": []})
+        de_ids = c.post("/tutor/finish?lang=fr", json={"targets": [1], "history": [], "corrections": []})
+        unknown = c.post("/tutor/finish?lang=xx", json={"targets": [31], "history": [], "corrections": []})
+    assert fr.status_code == 200 and fr.json()["unused"] == [31]
+    assert de_ids.status_code == 422                       # German words are not French targets
+    assert unknown.status_code == 422
 
 
 def test_german_reader_and_tutor_calls_are_unchanged(db):
@@ -186,7 +182,7 @@ def test_phone_app_text_comes_from_the_profile():
 
 def test_phone_module_cards_are_filtered_by_language():
     js = (PHONE / "app.js").read_text(encoding="utf-8")
-    assert "const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [readerLink];" in js
+    assert "const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [tutorLink, readerLink];" in js
     assert "href: '#grammar'" in js                                    # Grammar for every language
 
 
