@@ -219,6 +219,51 @@ def test_used_ids_matches_inflected_split_lowercase_and_phrases(con):
     assert tutor.used_ids(con, [], "Termin") == []
 
 
+def _phrase(vid, de):
+    return {"id": vid, "de": de, "de_mit_artikel": de, "en": "x", "notes": "Ausdruck",
+            "word_type": "phrase", "plural": None, "box": None, "due_date": None}
+
+
+@pytest.mark.parametrize("text", [
+    "Es ist wichtig, den Rhythmus beizubehalten.",
+    "Ich behalte den Rhythmus bei.",
+    "Wir haben den Rhythmus beibehalten.",
+    "den Rhythmus beibehalten",
+    "es ist wichtig, dem rhythmus beizubehalten",      # article and lower case don't matter
+    "Behielt er den Rhythmus bei?",
+])
+def test_used_ids_counts_a_phrase_in_inflected_forms(text):
+    items = [_phrase(1, "Den Rhythmus beibehalten")]
+    assert tutor.used_ids(items, [T(1)], text) == [1]
+
+
+@pytest.mark.parametrize("text", [
+    "Ich behalte das Buch.",                            # the noun is missing
+    "Rhythmus",                                         # the verb is missing
+    "Der Rhythmus ist gut.",
+])
+def test_used_ids_needs_every_content_word_of_a_phrase(text):
+    items = [_phrase(1, "Den Rhythmus beibehalten")]
+    assert tutor.used_ids(items, [T(1)], text) == []
+
+
+def test_used_ids_phrase_placeholders_are_not_required():
+    items = [_phrase(1, "sich auf etwas freuen"), _phrase(2, "jdm. etwas vorwerfen"),
+             _phrase(3, "Bescheid sagen")]
+    targets = [T(1), T(2), T(3)]
+    assert tutor.used_ids(items, targets, "Ich freue mich auf das Wochenende.") == [1]
+    assert tutor.used_ids(items, targets, "Sie wirft ihm vor, dass er zu spät kommt.") == [2]
+    assert tutor.used_ids(items, targets, "Er hat mir Faulheit vorgeworfen.") == [2]
+    assert tutor.used_ids(items, targets, "Ich sage dir morgen Bescheid.") == [3]
+    assert tutor.used_ids(items, targets, "Ich sage nichts.") == []
+
+
+def test_used_ids_phrase_without_a_verb_keeps_the_exact_match():
+    items = [_phrase(1, "auf jeden Fall")]
+    assert tutor.used_ids(items, [T(1)], "Das mache ich auf jeden Fall!") == [1]
+    assert tutor.used_ids(items, [T(1)], "Der Fall ist klar.") == []
+
+
 # ---------------------------------------------------------------------------
 # Prompt
 # ---------------------------------------------------------------------------
