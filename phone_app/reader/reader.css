@@ -71,6 +71,8 @@
 }
 .w.known { }
 .w:focus-visible { outline: 2px solid var(--sep); outline-offset: 1px; }
+/* French (#115): "l'" and the word after it never split over two lines. */
+.nobr { white-space: nowrap; }
 .w.sel { background: var(--sep-bg); box-shadow: 0 0 0 2px var(--sep); }
 .w.saved-now { animation: saved-pulse 1.2s ease-out 1; }
 @keyframes saved-pulse { 0% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--good) 45%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }

@@ -7,8 +7,9 @@ Endpoints (JSON).  The language (issue #103): ``/queue``, ``/sessions``,
 ``/grammar``, ``/explainers`` and the Reader and tutor endpoints take the
 query parameter ``lang`` (or its older name ``language``), e.g. ``?lang=fr``;
 ``POST /answers`` takes it in the body.  Without it, German: clients that do
-not send it work as before.  The Reader and the tutor refuse any language
-but German with a 422 for now (French: issues #115 and #119).
+not send it work as before.  The Reader reads German and French (issue
+#115); the tutor refuses any language but German with a 422 for now
+(French: issue #119).
 
 * ``GET  /health``  — DB path, schema version and the deployed commit
   (``$APP_COMMIT``, set when the Docker image is built).  503 when the DB
@@ -79,7 +80,8 @@ but German with a 422 for now (French: issues #115 and #119).
   or one cached LLM call for a word not in the DB) and ``POST /reader/save``
   (adds the word with its sentence as the example, through the Chat Import
   path; duplicates are reported, not re-added).  Texts are not stored.  The
-  page is ``/app/reader/``.
+  page is ``/app/reader/``.  ``?lang=fr`` reads French against the French
+  items (issue #115); without it, German as before.
 * ``/tutor/*`` — AI tutor conversations (issue #45, ``german_pipeline.tutor``):
   ``POST /tutor/start`` (3–6 due or weak words and the tutor's first message),
   ``POST /tutor/turn`` (the learner's message: the tutor's reply, the
@@ -472,7 +474,8 @@ ReaderStatus = Literal["new", "learning", "known"]
 
 
 class ReaderTextIn(BaseModel):
-    text: str = Field(min_length=1, max_length=reader.MAX_TEXT, description="Pasted German text.")
+    text: str = Field(min_length=1, max_length=reader.MAX_TEXT,
+                      description="Pasted text in the language of ``lang`` (German by default).")
 
 
 class ReaderToken(BaseModel):
@@ -921,12 +924,13 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def _lookup_failed(exc: reader.LookupFailed) -> HTTPException:
         return HTTPException(503 if exc.kind == "config" else 502, str(exc))
 
-    @app.post("/reader/analyse", response_model=ReaderAnalysis, response_model_exclude_defaults=True,
-              dependencies=[Depends(german_only)])
-    def reader_analyse(body: ReaderTextIn, con: sqlite3.Connection = Depends(get_con)) -> ReaderAnalysis:
-        """Split a text into words and mark each against the DB.  Reads only;
-        the text is not stored."""
-        a = reader.analyse(con, body.text)
+    @app.post("/reader/analyse", response_model=ReaderAnalysis, response_model_exclude_defaults=True)
+    def reader_analyse(body: ReaderTextIn, con: sqlite3.Connection = Depends(get_con),
+                       language: str = Depends(language_param)) -> ReaderAnalysis:
+        """Split a text into words and mark each against the DB items in its
+        language (``lang``; French: issue #115).  Reads only; the text is not
+        stored."""
+        a = reader.analyse(con, body.text, language=language)
         return ReaderAnalysis(
             sentences=a.sentences,
             tokens=[ReaderToken(text=t.text, kind=t.kind, sentence=t.sentence, status=t.status,
@@ -934,22 +938,25 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             items=[ReaderItem(**it) for it in a.items.values()],
         )
 
-    @app.post("/reader/lookup", response_model=ReaderLookupOut, dependencies=[Depends(german_only)])
-    def reader_lookup(body: ReaderWordIn, con: sqlite3.Connection = Depends(get_con)) -> ReaderLookupOut:
+    @app.post("/reader/lookup", response_model=ReaderLookupOut)
+    def reader_lookup(body: ReaderWordIn, con: sqlite3.Connection = Depends(get_con),
+                      language: str = Depends(language_param)) -> ReaderLookupOut:
         """A tapped word's meaning: the stored item when the word is in the DB,
-        otherwise one LLM call (cached per word and sentence)."""
+        otherwise one LLM call (cached per language, word and sentence)."""
         try:
-            found = reader.lookup(con, body.word, body.sentence)
+            found = reader.lookup(con, body.word, body.sentence, language=language)
         except reader.LookupFailed as exc:
             raise _lookup_failed(exc)
         return ReaderLookupOut(**found.as_dict())
 
-    @app.post("/reader/save", response_model=ReaderSaveOut, dependencies=[Depends(german_only)])
-    def reader_save(body: ReaderWordIn, con: sqlite3.Connection = Depends(get_con)) -> ReaderSaveOut:
+    @app.post("/reader/save", response_model=ReaderSaveOut)
+    def reader_save(body: ReaderWordIn, con: sqlite3.Connection = Depends(get_con),
+                    language: str = Depends(language_param)) -> ReaderSaveOut:
         """Save a tapped word with its sentence as the example (a new item in
-        the daily plan).  A word already in the DB is reported, not re-added."""
+        that language's daily plan).  A word already in the DB is reported,
+        not re-added."""
         try:
-            saved = reader.save(con, body.word, body.sentence)
+            saved = reader.save(con, body.word, body.sentence, language=language)
         except reader.LookupFailed as exc:
             raise _lookup_failed(exc)
         return ReaderSaveOut(**saved.as_dict())
@@ -1161,12 +1168,12 @@ def optional_language_param(
     return _resolve_language(lang, language, default=None)
 
 
-GERMAN_ONLY = ("The Reader and the AI tutor are German only for now; "
-               "French comes with issues #115 and #119.")
+GERMAN_ONLY = ("The AI tutor is German only for now; "
+               "French comes with issue #119.")
 
 
 def german_only(language: str = Depends(language_param)) -> None:
-    """Reader and tutor endpoints: any language but German is refused clearly."""
+    """Tutor endpoints: any language but German is refused clearly."""
     if language != languages.DEFAULT:
         raise HTTPException(422, GERMAN_ONLY)
 

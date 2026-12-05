@@ -1,5 +1,7 @@
-/* Reader (issue #44): paste a German text, see new / learning / known words,
- * tap a word for its meaning and save it with its sentence.
+/* Reader (issue #44): paste a text, see new / learning / known words,
+ * tap a word for its meaning and save it with its sentence.  German, and
+ * French since issue #115: the language picked on the home screen (app.js
+ * keeps it under 'phone.language') is sent as ?lang= with every call.
  *
  * A thin client over the API (german_pipeline/api.py, german_pipeline/reader.py):
  *   POST /reader/analyse  tokens + sentences, each word marked against the DB
@@ -12,7 +14,14 @@
 
   const app = document.getElementById('app');
   const sheet = document.getElementById('sheet');
-  const TEXT_KEY = 'reader.text';
+  const LANG_KEY = 'phone.language';
+  const read = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  const LANG = read(LANG_KEY) || 'de';
+  const LANG_NAME = read(`${LANG_KEY}.name`);             // "Deutsch", "Français"
+  const LANG_EN = { de: 'German', fr: 'French' }[LANG] || 'foreign';
+  const SAMPLE_WORD = { de: 'Wort', fr: 'mot' }[LANG] || 'word';      // the marks key
+  // One saved text per language; German keeps its old key.
+  const TEXT_KEY = LANG === 'de' ? 'reader.text' : `reader.text.${LANG}`;
   const STATUS_LABEL = { new: 'New word', learning: 'Learning', known: 'Known' };
   const STATUS_ICON = { new: '✦', learning: '◐', known: '✓' };
 
@@ -38,7 +47,7 @@
   }
 
   async function api(path, body) {
-    const r = await fetch(path, {
+    const r = await fetch(`${path}?lang=${encodeURIComponent(LANG)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     if (!r.ok) {
@@ -58,8 +67,8 @@
   function pasteScreen() {
     closeSheet();
     const area = h('textarea', {
-      class: 'paste', lang: 'de', spellcheck: false, autocapitalize: 'sentences',
-      'aria-label': 'German text', placeholder: 'Paste or type a German text here…',
+      class: 'paste', lang: LANG, spellcheck: false, autocapitalize: 'sentences',
+      'aria-label': `${LANG_EN} text`, placeholder: `Paste or type a ${LANG_EN} text here…`,
     });
     area.value = S.text || store.get();
     const read = h('button', { class: 'btn primary', type: 'button', onclick: () => readText(area.value) },
@@ -75,7 +84,7 @@
     app.replaceChildren(h('div', { class: 'card' },
       h('div', { class: 'reader-intro' },
         h('h1', {}, '📖 Reader'),
-        h('p', {}, 'Paste a German text. Words already in your practice are marked; tap any word for its meaning and save the ones you want to learn.')),
+        h('p', {}, `Paste a ${LANG_EN} text. Words already in your practice are marked; tap any word for its meaning and save the ones you want to learn.`)),
       area,
       h('div', { class: 'paste-actions' }, kids, read),
       h('p', { class: 'privacy' }, 'The text stays on this phone. Only the words you save go into your practice.'),
@@ -124,17 +133,27 @@
   function renderText() {
     const toks = S.data.tokens;
     const paras = [];
-    let p = h('p', { lang: 'de' });
+    let p = h('p', { lang: LANG });
+    let glue = null;      // an elided word stays on one line with the next one ("l'école", #115)
     toks.forEach((tok, i) => {
       if (tok.kind === 'break') {
         if (/\n[^\S\n]*\n/.test(tok.text) || !p.childNodes.length) {
           if (p.childNodes.length) paras.push(p);
-          p = h('p', { lang: 'de' });
+          p = h('p', { lang: LANG });
         } else {
           p.append(h('br'));
         }
       } else if (tok.kind === 'word') {
-        p.append(wordButton(tok, i));
+        const btn = wordButton(tok, i);
+        if (glue) {
+          glue.append(btn);
+          p.append(glue);
+          glue = null;
+        } else if (/['’]$/.test(tok.text) && toks[i + 1] && toks[i + 1].kind === 'word') {
+          glue = h('span', { class: 'nobr' }, btn);
+        } else {
+          p.append(btn);
+        }
       } else {
         p.append(document.createTextNode(tok.text));
       }
@@ -142,9 +161,9 @@
     if (p.childNodes.length) paras.push(p);
 
     const legend = h('ul', { class: 'legend', 'aria-label': 'What the marks mean' },
-      h('li', {}, h('span', { class: 'w new', 'aria-hidden': 'true' }, 'Wort'), 'new'),
-      h('li', {}, h('span', { class: 'w learning', 'aria-hidden': 'true' }, 'Wort'), 'learning'),
-      h('li', {}, h('span', { class: 'w known', 'aria-hidden': 'true' }, 'Wort'), 'known'));
+      h('li', {}, h('span', { class: 'w new', 'aria-hidden': 'true' }, SAMPLE_WORD), 'new'),
+      h('li', {}, h('span', { class: 'w learning', 'aria-hidden': 'true' }, SAMPLE_WORD), 'learning'),
+      h('li', {}, h('span', { class: 'w known', 'aria-hidden': 'true' }, SAMPLE_WORD), 'known'));
 
     app.replaceChildren(
       h('div', { class: 'read-top' },
@@ -186,7 +205,7 @@
 
   function sentenceNode(sentence, words) {
     // The sentence with the tapped word(s) marked.
-    const de = h('p', { class: 'de', lang: 'de' });
+    const de = h('p', { class: 'de', lang: LANG });
     let rest = sentence;
     for (const w of words) {
       const re = new RegExp(`(^|[^\\p{L}])(${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?![\\p{L}])`, 'u');
@@ -218,9 +237,9 @@
     const words = groupIndexes(i).map((j) => S.data.tokens[j].text);
     return h('div', { class: 'sheet-head' },
       h('div', {},
-        h('p', { class: 'sheet-word', id: 'sheet-word', lang: 'de' }, words.join(' … ')),
+        h('p', { class: 'sheet-word', id: 'sheet-word', lang: LANG }, words.join(' … ')),
         lemma && lemma.toLowerCase() !== words.join(' ').toLowerCase()
-          ? h('p', { class: 'sheet-lemma', lang: 'de' }, lemma) : null),
+          ? h('p', { class: 'sheet-lemma', lang: LANG }, lemma) : null),
       h('button', { class: 'icon-btn close-btn', type: 'button', 'aria-label': 'Close', onclick: closeSheet }, '✕'));
   }
 
@@ -363,6 +382,10 @@
       navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => { /* http: no SW */ });
     });
   }
+
+  // The top bar names the language (#115), as on the home screen.
+  const brand = document.querySelector('.brand span');
+  if (brand && LANG_NAME) brand.textContent = LANG_NAME;
 
   // Straight to the text when one was read before.
   S.text = store.get();

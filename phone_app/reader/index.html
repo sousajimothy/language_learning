@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Deutsch · Reader</title>
-  <meta name="description" content="Read a German text: see which words you know and save new ones.">
+  <title>Lingua · Reader</title>
+  <meta name="description" content="Read a text in the language you practise: see which words you know and save new ones.">
   <meta name="theme-color" content="#f7f3ec" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#15130f" media="(prefers-color-scheme: dark)">
   <meta name="mobile-web-app-capable" content="yes">
@@ -23,6 +23,11 @@
     try {
       var t = localStorage.getItem('phone.theme');
       if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {}
+    // The language picked on the home screen (#115): its name in the title.
+    try {
+      var n = localStorage.getItem('phone.language.name');
+      if (n) document.title = n + ' · Reader';
     } catch (e) {}
   </script>
 </head>

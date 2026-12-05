@@ -289,8 +289,8 @@
       h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '💬'),
       h('span', {}, h('b', {}, 'Tutor'), h('small', {}, ui('app_tutor_subtitle', 'Chat with your due and weak words'))),
       h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
-    // Word trees, the Reader and the tutor are German only for now (#115, #119, #120).
-    const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [];
+    // The Reader reads every language (#115); word trees and the tutor are German only for now (#119, #120).
+    const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [readerLink];
     // Grammar (issue #104): one card that opens the hub of grammar topics.
     try {
       const g = await api(withLang('/grammar'));
