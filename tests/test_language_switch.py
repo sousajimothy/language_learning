@@ -133,16 +133,14 @@ def test_grammar_and_explainers_take_lang(db):
     assert only_fr == [] and everything
 
 
+# The Reader reads French since #115 (tests/test_french_reader.py).
 @pytest.mark.parametrize("method, path, body", [
-    ("post", "/reader/analyse", {"text": "Bonjour."}),
-    ("post", "/reader/lookup", {"word": "chat", "sentence": "Le chat dort."}),
-    ("post", "/reader/save", {"word": "chat", "sentence": "Le chat dort."}),
     ("post", "/tutor/start", {"topic": "food"}),
     ("post", "/tutor/finish", {"targets": [31], "history": [], "corrections": []}),
     ("post", "/tutor/save", {"corrections": []}),
     ("get", "/tutor/cards?ids=31", None),
 ])
-def test_reader_and_tutor_say_clearly_they_are_german_only(db, method, path, body):
+def test_tutor_says_clearly_it_is_german_only(db, method, path, body):
     sep = "&" if "?" in path else "?"
     with TestClient(api.create_app(db)) as c:
         r = getattr(c, method)(f"{path}{sep}lang=fr", **({"json": body} if body else {}))
@@ -188,7 +186,7 @@ def test_phone_app_text_comes_from_the_profile():
 
 def test_phone_module_cards_are_filtered_by_language():
     js = (PHONE / "app.js").read_text(encoding="utf-8")
-    assert "const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [];" in js
+    assert "const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [readerLink];" in js
     assert "href: '#grammar'" in js                                    # Grammar for every language
 
 

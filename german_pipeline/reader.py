@@ -58,6 +58,30 @@ Not matched (limits of v1): compounds (``Haustür`` does not count as
 ``Tür``), umlaut plurals/comparatives that are not stored (``Häuser``,
 ``größer``), strong verbs missing from the table, and multi-word phrases.
 
+French (issue #115)
+-------------------
+Every step takes a ``language`` (default ``"de"``: German works exactly as
+above).  For ``"fr"``:
+
+* **Tokens:** an elided word is split from the next one (``l'école`` →
+  ``l'`` + ``école``; also ``d' j' m' t' s' c' n' qu' jusqu' lorsqu'
+  puisqu' quoiqu'``), so the noun is the tappable word; ``aujourd'hui``
+  stays whole.  A hyphenated inversion is split at its pronoun (``a-t-il``
+  → ``a`` ``-`` ``t`` ``-`` ``il``, ``dis-moi``, ``est-ce``) unless the whole
+  word is a vocab item (``rendez-vous``); ``peut-être`` stays whole.
+* **Forms:** verbs from the French verb tables (:mod:`german_pipeline.fr_verbs`:
+  every tense there and both participles with agreement); nouns in ``-s``,
+  ``-x`` (``-eau``, ``-eu``, ``-ou``), ``-al`` → ``-aux`` and the stored
+  plural; adjectives with their feminine and plural forms (rules plus a short
+  table: ``beau / bel / belle``, ``blanc / blanche``).  Articles (``le la l'
+  les un une des du``) and ``se`` / ``s'`` are stripped from head words.
+* **Case** does not decide anything (no capitalised nouns in French).
+* **Lookup:** the prompt is built from the French profile and asks for
+  English notes; no Afrikaans (off by default for French, #105).  Saved
+  words are French items (``language = 'fr'``), and their status comes from
+  their own review schedule, so a German word spelled the same is never
+  matched.
+
 Everything except the LLM call is pure and unit-tested; the LLM goes through
 :mod:`german_pipeline.llm` and is imported lazily, so the rest works without
 the ``openai`` package.
@@ -74,7 +98,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 from typing import Callable, Iterable, Optional
 
-from german_pipeline import chat_import, srs
+from german_pipeline import chat_import, fr_verbs, languages, srs
 from german_pipeline.sep_verbs import ALL_PREFIXES, INSEPARABLE, SEPARABLE, TWO_WAY
 
 #: ``vocab_items.source`` of words saved from the Reader.  ``pipeline:`` like
@@ -82,8 +106,8 @@ from german_pipeline.sep_verbs import ALL_PREFIXES, INSEPARABLE, SEPARABLE, TWO_
 SOURCE = "pipeline:reader"
 #: ``examples.style_tag`` of the sentence a word was saved with.
 EXAMPLE_STYLE = "reader"
-#: ``vocab_items.language`` the Reader reads and saves (German; French
-#: comes with #115).
+#: Default ``vocab_items.language`` the Reader reads and saves; every entry
+#: point also takes ``language="fr"`` (issue #115).
 LANGUAGE = "de"
 
 MAX_TEXT = 20_000
@@ -123,6 +147,49 @@ _CLAUSE_PUNCT = set(",;:.!?…()–—\"„“”»«")
 #: Coordinating conjunctions also close a clause ("Ich stehe auf und gehe").
 _COORD = frozenset("und oder aber sondern denn".split())
 
+# French (issue #115).
+#: Lower-case French words that end in a dot without ending the sentence.
+_ABBREV_FR = frozenset("""
+    m mme mmes mlle mlles mm dr pr me st ste cf etc ex env av apr p pp vol chap fig no nos tél
+    janv févr avr juil sept oct nov déc
+""".split())
+#: Elided words split from the next word: "l'école" → "l'" + "école".
+_ELISION_RE = re.compile(r"^(jusqu|lorsqu|puisqu|quoiqu|qu|[ldjmtscn])(['’])(?=[^\W\d_])", re.IGNORECASE)
+#: Pronouns after a hyphen in an inversion or an imperative ("a-t-il", "dis-moi").
+_CLITICS = frozenset("je tu il elle on nous vous ils elles moi toi lui leur le la les y en ce t".split())
+
+
+def _split_french(raw: list["Token"], keep: frozenset[str]) -> list["Token"]:
+    """Split elided words and hyphenated inversions into their own tokens."""
+    out: list[Token] = []
+    for t in raw:
+        if t.kind != "word":
+            out.append(t)
+            continue
+        text = t.text
+        m = _ELISION_RE.match(text)
+        if m:
+            out.append(Token(text[: m.end()], "word"))
+            text = text[m.end():]
+        parts = text.split("-")
+
+        def clitic(p: str) -> bool:                       # "il", or elided "t'en" (va-t'en)
+            e = _ELISION_RE.match(p)
+            return p.lower() in _CLITICS or bool(e and p[e.end():].lower() in _CLITICS)
+
+        if len(parts) > 1 and norm(text, "fr") not in keep and any(clitic(p) for p in parts[1:]):
+            out.append(Token(parts[0], "word"))
+            for p in parts[1:]:
+                out.append(Token("-", "punct"))
+                e = _ELISION_RE.match(p)
+                if e:
+                    out += [Token(p[: e.end()], "word"), Token(p[e.end():], "word")]
+                else:
+                    out.append(Token(p, "punct" if p.lower() == "t" else "word"))   # euphonic t
+        else:
+            out.append(Token(text, "word"))
+    return out
+
 
 @dataclass
 class Token:
@@ -138,16 +205,23 @@ class Token:
     group: Optional[int] = None
 
 
-def tokenize(text: str) -> tuple[list[Token], list[str]]:
+def tokenize(text: str, language: str = LANGUAGE,
+             keep: frozenset[str] = frozenset()) -> tuple[list[Token], list[str]]:
     """Split *text* into tokens (keeping every character) and sentences.
 
     Returns ``(tokens, sentences)``; ``"".join(t.text for t in tokens) == text``
     and each token's ``sentence`` indexes *sentences*.  A sentence ends at
     ``. ! ? …`` (not after an abbreviation such as ``z. B.``, an ordinal such
     as ``3. März``, or before a lower-case word) and at every line break.
+    French (``language="fr"``) splits elided words and inversions (see the
+    module docstring); a hyphenated word in *keep* (lower case) stays whole.
     """
     raw = [Token(m.group(), "break" if m.lastgroup == "brk" else m.lastgroup)
            for m in _TOKEN_RE.finditer(text or "")]
+    french = language == "fr"
+    if french:
+        raw = _split_french(raw, keep)
+    abbrev = _ABBREV_FR if french else _ABBREV
 
     def next_word(i: int) -> Optional[Token]:
         for j in range(i + 1, len(raw)):
@@ -200,9 +274,10 @@ def tokenize(text: str) -> tuple[list[Token], list[str]]:
             elif nxt.kind == "word" and nxt.text[:1].islower():
                 pass                                   # "…" or "Dr." mid-sentence
             elif t.text == "." and prev is not None and prev.kind == "word" and (
-                    prev.text.lower() in _ABBREV or len(prev.text) == 1):
-                pass
-            elif t.text == "." and prev is not None and prev.kind == "number" and (
+                    prev.text.lower() in abbrev
+                    or len(prev.text) == 1 and (not french or prev.text.isupper())):
+                pass                                   # "z. B.", French initials "J. Dupont"
+            elif t.text == "." and not french and prev is not None and prev.kind == "number" and (
                     nxt.kind != "word" or nxt.text.lower() in _MONTHS):
                 pass                                   # "am 3. März"
             else:
@@ -215,10 +290,12 @@ def tokenize(text: str) -> tuple[list[Token], list[str]]:
     return raw, [" ".join("".join(parts).split()) for parts in sentences]
 
 
-def norm(word: str) -> str:
-    """Matching key: lower case, ``geht's`` → ``geht``; umlauts and ß kept."""
+def norm(word: str, language: str = LANGUAGE) -> str:
+    """Matching key: lower case, ``geht's`` → ``geht``; umlauts and ß kept.
+    French: lower case, one kind of apostrophe (``l’`` → ``l'``), accents kept."""
     w = (word or "").strip().replace("’", "'")
-    w = re.sub(r"'s$", "", w, flags=re.IGNORECASE)
+    if language == "de":
+        w = re.sub(r"'s$", "", w, flags=re.IGNORECASE)
     return w.lower()
 
 
@@ -616,6 +693,77 @@ def adjective_forms(head: str) -> set[str]:
     return forms
 
 
+# French (issue #115) -------------------------------------------------------
+
+def fr_plurals(word: str) -> set[str]:
+    """Plural spellings of a French noun or adjective: ``-s``; ``-x`` after
+    ``-au -eau -eu`` (and the seven ``-ou`` nouns); ``-al`` → ``-aux``,
+    ``-ail`` → ``-aux`` as well as ``-s``.  A word in ``-s -x -z`` stays."""
+    w = word.lower()
+    if w.endswith(("s", "x", "z")):
+        return {w}
+    out = {w + "s"}
+    if w.endswith(("au", "eu", "ou")):
+        out.add(w + "x")
+    if w.endswith("al"):
+        out.add(w[:-2] + "aux")
+    elif w.endswith("ail"):
+        out.add(w[:-3] + "aux")
+    return out
+
+
+def fr_noun_forms(head: str, plural: Optional[str] = None) -> set[str]:
+    """``cheval`` → ``chevaux``; ``bateau`` → ``bateaux``; the stored plural."""
+    forms = {head.lower()} | fr_plurals(head)
+    if plural:
+        p = _strip_article(plural.split(",")[0], "fr").lower()
+        if p and " " not in p:
+            forms.add(p)
+    return forms
+
+
+#: Adjectives whose feminine (and special masculine) no rule gives.
+_FR_ADJ_TABLE: dict[str, tuple[str, ...]] = {
+    "beau": ("bel", "belle", "beaux", "belles"), "nouveau": ("nouvel", "nouvelle", "nouveaux", "nouvelles"),
+    "vieux": ("vieil", "vieille", "vieilles"), "fou": ("fol", "folle", "fous", "folles"),
+    "mou": ("mol", "molle", "mous", "molles"), "blanc": ("blanche", "blancs", "blanches"),
+    "franc": ("franche", "francs", "franches"), "sec": ("sèche", "secs", "sèches"),
+    "frais": ("fraîche", "fraîches", "fraiche", "fraiches"), "doux": ("douce", "douces"),
+    "faux": ("fausse", "fausses"), "roux": ("rousse", "rousses"), "long": ("longue", "longs", "longues"),
+    "grec": ("grecque", "grecs", "grecques"), "public": ("publique", "publics", "publiques"),
+    "favori": ("favorite", "favoris", "favorites"), "gentil": ("gentille", "gentils", "gentilles"),
+    "nul": ("nulle", "nuls", "nulles"), "gros": ("grosse", "grosses"), "bas": ("basse", "basses"),
+    "épais": ("épaisse", "épaisses"), "gras": ("grasse", "grasses"), "las": ("lasse", "lasses"),
+    "malin": ("maligne", "malins", "malignes"), "bref": ("brève", "brefs", "brèves"),
+    "tout": ("toute", "tous", "toutes"),
+}
+
+
+def _fr_feminines(m: str) -> set[str]:
+    """Feminine singular(s) of the masculine adjective *m* by rule."""
+    if m.endswith("e"):
+        return {m}
+    for end, fem in (("eux", ("euse",)), ("eur", ("euse", "eure")), ("if", ("ive",)), ("er", ("ère",)),
+                     ("en", ("enne",)), ("on", ("onne",)), ("el", ("elle",)), ("eil", ("eille",)),
+                     ("et", ("ette", "ète")), ("x", ("se",))):
+        if m.endswith(end):
+            return {m[: len(m) - len(end)] + f for f in fem}
+    return {m + "e"}
+
+
+def fr_adjective_forms(head: str) -> set[str]:
+    """``heureux`` → ``heureuse heureuses``; ``grand`` → ``grande grands
+    grandes``; ``national`` → ``nationaux``; ``beau`` → ``bel belle beaux
+    belles``."""
+    m = head.lower()
+    if m in _FR_ADJ_TABLE:
+        return {m, *_FR_ADJ_TABLE[m]}
+    forms = {m} | fr_plurals(m)
+    for f in _fr_feminines(m):
+        forms |= {f, f + "s"}
+    return forms
+
+
 # ---------------------------------------------------------------------------
 # Head words of vocab items
 # ---------------------------------------------------------------------------
@@ -624,14 +772,24 @@ _ARTICLE_RE = re.compile(r"^(?:der|die|das|den|dem|des|ein|eine|einen|einem|eine
 _SPLIT_ALTS = re.compile(r"\s*(?:/|,|;|\(|\s[-–]\s)\s*")
 _SPLIT_ALTS_NARROW = re.compile(r"\s*(?:/|\(|\s[-–]\s)\s*")
 _ONE_WORD = re.compile(r"^[^\W\d_]+(?:-[^\W\d_]+)*$")
+#: French head words may hold an apostrophe ("aujourd'hui").
+_ONE_WORD_FR = re.compile(r"^[^\W\d_]+(?:['’-][^\W\d_]+)*$")
 _PERFEKT = re.compile(r"Perfekt:\s*(?:ist|hat)\s+([^\W\d_]+)", re.IGNORECASE)
+_ARTICLE_FR_RE = re.compile(r"^(?:(?:le|la|les|un|une|des|du|de la)\s+|l['’]\s*)", re.IGNORECASE)
+_REFLEXIVE_FR_RE = re.compile(r"^(?:se\s+|s['’]\s*)", re.IGNORECASE)
 
 
-def _strip_article(s: str) -> str:
+def _strip_article(s: str, language: str = LANGUAGE) -> str:
+    if language == "fr":
+        return _ARTICLE_FR_RE.sub("", (s or "").strip()).strip()
     return _ARTICLE_RE.sub("", (s or "").strip()).strip()
 
 
-def kind_of(item: dict) -> str:
+def _one_word(w: str, language: str = LANGUAGE) -> bool:
+    return bool((_ONE_WORD_FR if language == "fr" else _ONE_WORD).match(w))
+
+
+def kind_of(item: dict, language: str = LANGUAGE) -> str:
     """``"noun"``, ``"verb"``, ``"adjective"`` or ``"other"`` for *item*."""
     wt = (item.get("word_type") or "").lower()
     if wt in ("noun", "verb", "adjective"):
@@ -639,6 +797,15 @@ def kind_of(item: dict) -> str:
     if wt:
         return "other"
     notes = (item.get("notes") or "").lower()
+    if language == "fr":
+        if re.search(r"\b(noun|nom)\b", notes) or re.match(
+                r"^(?:(?:le|la|les|un|une)\s|l['’])", (item.get("de_mit_artikel") or "").lower()):
+            return "noun"
+        if re.search(r"\bverb", notes):
+            return "verb"
+        if re.search(r"adjecti", notes):
+            return "adjective"
+        return "other"
     if re.search(r"\b(substantiv|noun|nomen)", notes) or re.match(
             r"^(der|die|das)\s+[A-ZÄÖÜ]", item.get("de_mit_artikel") or ""):
         return "noun"
@@ -649,12 +816,13 @@ def kind_of(item: dict) -> str:
     return "other"
 
 
-def headwords(item: dict) -> list[str]:
+def headwords(item: dict, language: str = LANGUAGE) -> list[str]:
     """Single-word head words of *item* (``"die Autobahn, die Autobahnen (PL)"``
-    → ``["Autobahn", "Autobahnen"]``); ``[]`` for phrases and sentences."""
+    → ``["Autobahn", "Autobahnen"]``); ``[]`` for phrases and sentences.
+    French: ``"l'école"`` → ``école``, ``"se souvenir de"`` → ``souvenir``."""
     if (item.get("word_type") or "").lower() == "sentence":
         return []
-    kind = kind_of(item)
+    kind = kind_of(item, language)
     phrase = (item.get("word_type") or "").lower() == "phrase"
     out: list[str] = []
     for s in (item.get("de_mit_artikel"), item.get("de")):
@@ -667,21 +835,40 @@ def headwords(item: dict) -> list[str]:
             alts = _SPLIT_ALTS_NARROW.split(s)
         for alt in alts:
             w = alt.strip(" .!?\"'„“”:")
-            w = _strip_article(w)
-            if w.lower().startswith("sich "):
-                w = w[5:].strip()
-            if kind == "verb" and " " in w:
-                w = w.split()[-1]
-            if w and _ONE_WORD.match(w) and w not in out:
+            w = _strip_article(w, language)
+            if language == "fr":
+                w = _REFLEXIVE_FR_RE.sub("", w).strip()
+                if kind == "verb" and " " in w:
+                    w = w.split()[0]                     # "souvenir de", "avoir besoin"
+            else:
+                if w.lower().startswith("sich "):
+                    w = w[5:].strip()
+                if kind == "verb" and " " in w:
+                    w = w.split()[-1]
+            if w and _one_word(w, language) and w not in out:
                 out.append(w)
     return out
 
 
-def item_forms(item: dict) -> dict[str, bool]:
+def item_forms(item: dict, language: str = LANGUAGE) -> dict[str, bool]:
     """``{form: exact}`` for every lower-case form of *item*; ``exact`` marks
     a head word itself (preferred over generated forms)."""
-    kind = kind_of(item)
+    kind = kind_of(item, language)
     out: dict[str, bool] = {}
+    if language == "fr":
+        for hw in headwords(item, language):
+            out[norm(hw, language)] = True
+            if kind == "noun":
+                gen = fr_noun_forms(hw, item.get("plural"))
+            elif kind == "verb":
+                gen = set(fr_verbs.forms(hw))
+            elif kind == "adjective":
+                gen = fr_adjective_forms(hw)
+            else:
+                gen = set()
+            for f in gen:
+                out.setdefault(norm(f, language), False)
+        return out
     for hw in headwords(item):
         out[hw.lower()] = True
         if kind == "noun":
@@ -723,23 +910,25 @@ class Lexicon:
     items: dict[int, dict] = field(default_factory=dict)
     #: chat_import.term_key → vocab_id (duplicate detection)
     terms: dict[str, int] = field(default_factory=dict)
+    #: The language of the items (issue #115): its matching rules.
+    language: str = LANGUAGE
 
 
-def build_lexicon(items: Iterable[dict]) -> Lexicon:
+def build_lexicon(items: Iterable[dict], language: str = LANGUAGE) -> Lexicon:
     """Index *items* (dicts with ``id``, ``de``, ``de_mit_artikel``, ``en``,
     ``notes``, ``word_type``, ``plural`` and optionally ``box`` /
-    ``due_date``) for matching."""
-    lex = Lexicon()
+    ``due_date``) for matching, with the rules of *language*."""
+    lex = Lexicon(language=language)
     for it in items:
         vid = it["id"]
         lex.items[vid] = it
         for s in (it.get("de"), it.get("de_mit_artikel")):
             if s:
-                lex.terms.setdefault(chat_import.term_key(s), vid)
-        is_noun = kind_of(it) == "noun"
-        for form, exact in item_forms(it).items():
+                lex.terms.setdefault(chat_import.term_key(s, language), vid)
+        is_noun = kind_of(it, language) == "noun"
+        for form, exact in item_forms(it, language).items():
             lex.forms.setdefault(form, []).append(Candidate(vid, is_noun, exact))
-        if kind_of(it) == "verb":
+        if language == "de" and kind_of(it) == "verb":
             for hw in headwords(it):
                 vf = verb_forms(hw)
                 if vf.prefix:
@@ -806,6 +995,25 @@ COMMON_WORDS: frozenset[str] = frozenset("""
     eins zwei drei
 """.split())
 
+#: The same for French (issue #115), with the elided forms ("l'", "qu'").
+COMMON_WORDS_FR: frozenset[str] = frozenset("""
+    le la les l' un une des du de d' au aux
+    je j' tu il elle on nous vous ils elles me m' te t' se s' moi toi lui leur leurs eux y en
+    mon ma mes ton ta tes son sa ses notre nos votre vos
+    ce c' cet cette ces ça cela ceci qui que qu' quoi dont où
+    à dans par pour sur sous avec sans chez vers entre
+    et ou mais donc car ni si comme quand lorsque lorsqu' puisque puisqu' jusqu' jusque
+    ne n' pas plus non oui très bien aussi encore déjà toujours ici là
+    suis es est sommes êtes sont étais était étions étiez étaient
+    ai as a avons avez ont avais avait avions aviez avaient
+    un deux trois
+""".split())
+
+
+def common_words(language: str = LANGUAGE) -> frozenset[str]:
+    """Words counted as known when they are not in the DB, for *language*."""
+    return COMMON_WORDS_FR if language == "fr" else COMMON_WORDS
+
 
 # ---------------------------------------------------------------------------
 # Analysis
@@ -839,9 +1047,12 @@ def _pick(cands: list[Candidate], lex: Lexicon, *, capital: bool, start: bool) -
 
 
 def match_word(word: str, lex: Lexicon, *, start: bool = True) -> Optional[int]:
-    """vocab_id of the item *word* is a form of, or ``None``."""
+    """vocab_id of the item *word* is a form of, or ``None``.  Capitals decide
+    between nouns and other words in German only."""
     w = word.replace("’", "'")
-    cands = lex.forms.get(norm(w), [])
+    cands = lex.forms.get(norm(w, lex.language), [])
+    if lex.language != "de":
+        return _pick(cands, lex, capital=False, start=True)
     return _pick(cands, lex, capital=w[:1].isupper(), start=start)
 
 
@@ -875,7 +1086,7 @@ def analyse_tokens(tokens: list[Token], lex: Lexicon) -> None:
     """Mark the word tokens in place (status, vocab_id, common, group)."""
     group = 0
     # 1) Separable verbs split over a clause: finite base form … prefix (last word).
-    for clause in _clauses(tokens):
+    for clause in (_clauses(tokens) if lex.language == "de" else []):
         if len(clause) < 2:
             continue
         last = tokens[clause[-1]]
@@ -899,7 +1110,7 @@ def analyse_tokens(tokens: list[Token], lex: Lexicon) -> None:
             t.vocab_id = match_word(t.text, lex, start=t.start)
         if t.vocab_id is not None:
             t.status = status_of(lex.items[t.vocab_id].get("box"))
-        elif norm(t.text) in COMMON_WORDS:
+        elif norm(t.text, lex.language) in common_words(lex.language):
             t.status, t.common = "known", True
         else:
             t.status = "new"
@@ -916,10 +1127,17 @@ def item_info(item: dict, on: Optional[date] = None) -> dict:
     }
 
 
-def analyse(con: sqlite3.Connection, text: str, *, lex: Optional[Lexicon] = None) -> Analysis:
-    """Tokenise *text* and mark every word against the DB.  Reads only."""
-    lex = lex or build_lexicon(load_items(con))
-    tokens, sentences = tokenize(text)
+def _hyphenated(lex: Lexicon) -> frozenset[str]:
+    """Hyphenated forms in the lexicon, kept whole by the French tokenizer."""
+    return frozenset(f for f in lex.forms if "-" in f)
+
+
+def analyse(con: sqlite3.Connection, text: str, *, lex: Optional[Lexicon] = None,
+            language: str = LANGUAGE) -> Analysis:
+    """Tokenise *text* and mark every word against the DB items in
+    *language* (their own schedule only).  Reads only."""
+    lex = lex or build_lexicon(load_items(con, language), language)
+    tokens, sentences = tokenize(text, lex.language, _hyphenated(lex))
     analyse_tokens(tokens, lex)
     ids = {t.vocab_id for t in tokens if t.vocab_id is not None}
     today = srs.today()
@@ -955,6 +1173,48 @@ as it appears in the text and the sentence it is in. Return ONLY a JSON object:
   lemma (e.g. "dative plural", "past tense, 3rd person singular"); "" otherwise.
 - sentence_en: an English translation of the whole sentence.
 Correct German spelling. Do not invent meanings. If the word is a name, say so in hinweise.
+""".strip()
+
+
+def lookup_prompt(language: str = LANGUAGE) -> str:
+    """The lookup prompt for *language*: German as above; any other language
+    built from its profile (issue #115), with English notes and no Afrikaans
+    (off by default outside German, #105)."""
+    if language == "de":
+        return LOOKUP_SYSTEM_PROMPT
+    profile = languages.get(language)
+    name = profile.prompt.get("language", profile.name)
+    articles = " / ".join(profile.article_choices)
+    elision = ""
+    if profile.elides:
+        elision = (f' Elide where {name} elides ("{profile.with_article(profile.elides[0], "ami")}", '
+                   f'"{profile.with_article(profile.elides[-1], "école")}").')
+    return f"""
+You help an English-speaking learner who is reading a {name} text. You get one word
+exactly as it appears in the text and the sentence it is in. Return ONLY a JSON object:
+
+{{"lemma": <string>, "with_article": <string>, "word_type": <string>,
+ "plural": <string or null>, "en": <string>, "notes": <string>, "form": <string>,
+ "sentence_en": <string>}}
+
+- lemma: the dictionary form without article: nouns in the singular ("chevaux" ->
+  "cheval"), verbs in the infinitive ("prenons" -> "prendre", "s'est levée" ->
+  "lever"), adjectives in the masculine singular ("heureuses" -> "heureux").
+  An elided word is given whole: "l'" -> "le", "qu'" -> "que".
+- with_article: nouns with their definite article ({articles}).{elision}
+  Pronominal verbs with "se" ("se lever", "s'asseoir"); otherwise the lemma.
+- word_type: one of noun, verb, adjective, adverb, preposition, conjunction,
+  pronoun, numeral, interjection, phrase.
+- plural: nouns only, the plural with its article ("les chevaux"); else null.
+- en: a short English meaning of the lemma (singular for nouns, "to ..." for verbs),
+  in the sense the word has in this sentence.
+- notes: short English notes for a learner: the part of speech and, for nouns, the
+  gender ("noun, feminine"); an irregular form or a false friend if it helps.
+- form: a short English note on the form in the sentence when it differs from the
+  lemma (e.g. "feminine plural", "present, 1st person plural"); "" otherwise.
+- sentence_en: an English translation of the whole sentence.
+Correct {name} spelling with all accents. Do not invent meanings. If the word is a
+name, say so in notes.
 """.strip()
 
 _WORD_TYPES = ("noun", "verb", "adjective", "adverb", "preposition", "conjunction",
@@ -1012,8 +1272,8 @@ def clear_cache() -> None:
         _CACHE.clear()
 
 
-def _cache_key(word: str, sentence: str) -> tuple[str, str]:
-    return word.strip().lower(), " ".join((sentence or "").split())
+def _cache_key(word: str, sentence: str, language: str = LANGUAGE) -> tuple[str, str, str]:
+    return language, word.strip().lower(), " ".join((sentence or "").split())
 
 
 def _clean(v, limit: int = 300) -> str:
@@ -1038,31 +1298,34 @@ def parse_lookup(raw: str, word: str) -> dict:
     plural = _clean(data.get("plural"), 80) or None
     if wt != "noun" or (plural and plural.lower() in ("null", "none", "-")):
         plural = None
+    # German keys, or the neutral ones of the other languages' prompt (#115).
     return {
         "lemma": lemma,
-        "deutsch_mit_artikel": _clean(data.get("deutsch_mit_artikel"), 100) or lemma,
+        "deutsch_mit_artikel": _clean(data.get("deutsch_mit_artikel") or data.get("with_article"), 100)
+                               or lemma,
         "word_type": wt,
         "plural": plural,
-        "englisch": _clean(data.get("englisch"), 200),
+        "englisch": _clean(data.get("englisch") or data.get("en"), 200),
         "afrikaans": _clean(data.get("afrikaans"), 200),
-        "hinweise": _clean(data.get("hinweise"), 300),
+        "hinweise": _clean(data.get("hinweise") or data.get("notes"), 300),
         "form": _clean(data.get("form"), 120),
         "sentence_en": _clean(data.get("sentence_en"), 1200),
     }
 
 
-def ai_lookup(word: str, sentence: str, complete: Optional[CompleteFn] = None) -> dict:
-    """One LLM call for *word* in *sentence*, cached per word + sentence (in
-    memory, the last ``_CACHE_MAX`` lookups), so tapping again or saving
-    after a lookup costs nothing.  Raises :class:`LookupFailed`."""
-    key = _cache_key(word, sentence)
+def ai_lookup(word: str, sentence: str, complete: Optional[CompleteFn] = None,
+              language: str = LANGUAGE) -> dict:
+    """One LLM call for *word* in *sentence*, cached per language, word and
+    sentence (in memory, the last ``_CACHE_MAX`` lookups), so tapping again
+    or saving after a lookup costs nothing.  Raises :class:`LookupFailed`."""
+    key = _cache_key(word, sentence, language)
     with _CACHE_LOCK:
         if key in _CACHE:
             _CACHE.move_to_end(key)
             return dict(_CACHE[key])
     complete = complete or _default_complete
     try:
-        raw = complete(LOOKUP_SYSTEM_PROMPT, f"Word: {word.strip()}\nSentence: {' '.join(sentence.split())}")
+        raw = complete(lookup_prompt(language), f"Word: {word.strip()}\nSentence: {' '.join(sentence.split())}")
     except ImportError as exc:                 # API image without openai / python-dotenv
         raise LookupFailed("Word lookup is not set up on this server (openai package missing).",
                            "config") from exc
@@ -1082,11 +1345,11 @@ def ai_lookup(word: str, sentence: str, complete: Optional[CompleteFn] = None) -
 def _find_word(lex: Lexicon, word: str, sentence: str) -> Optional[int]:
     """vocab_id of *word* as the Reader marks it in *sentence* (same rules as
     :func:`analyse`), or as a sentence-initial word when it is not in it."""
-    target = norm(word)
+    target = norm(word, lex.language)
     if sentence:
-        tokens, _ = tokenize(sentence)
+        tokens, _ = tokenize(sentence, lex.language, _hyphenated(lex))
         analyse_tokens(tokens, lex)
-        hits = [t for t in tokens if t.kind == "word" and norm(t.text) == target]
+        hits = [t for t in tokens if t.kind == "word" and norm(t.text, lex.language) == target]
         if hits:
             return next((t.vocab_id for t in hits if t.vocab_id is not None), None)
     return match_word(word, lex, start=True)
@@ -1099,14 +1362,16 @@ def _find_term(lex: Lexicon, *terms: str) -> Optional[int]:
     for term in terms:
         if not term:
             continue
-        vid = lex.terms.get(chat_import.term_key(term))
+        vid = lex.terms.get(chat_import.term_key(term, lex.language))
         if vid is not None:
             return vid
-        w = _strip_article(term)
-        if w.lower().startswith("sich "):
+        w = _strip_article(term, lex.language)
+        if lex.language == "fr":
+            w = _REFLEXIVE_FR_RE.sub("", w).strip()
+        elif w.lower().startswith("sich "):
             w = w[5:].strip()
-        if _ONE_WORD.match(w):
-            exact = [c for c in lex.forms.get(norm(w), []) if c.exact]
+        if _one_word(w, lex.language):
+            exact = [c for c in lex.forms.get(norm(w, lex.language), []) if c.exact]
             if exact:
                 capital = w[:1].isupper()
                 exact.sort(key=lambda c: (c.noun == capital, -c.vocab_id), reverse=True)
@@ -1114,9 +1379,9 @@ def _find_term(lex: Lexicon, *terms: str) -> Optional[int]:
     return None
 
 
-def _db_lookup(word: str, item: dict, on: Optional[date] = None) -> Lookup:
+def _db_lookup(word: str, item: dict, on: Optional[date] = None, language: str = LANGUAGE) -> Lookup:
     info = item_info(item, on)
-    hws = headwords(item)
+    hws = headwords(item, language)
     return Lookup(word=word, lemma=hws[0] if hws else info["de"], de=info["de"], en=info["en"],
                   status=info["status"], source="db", in_db=True, vocab_id=item["id"],
                   word_type=item.get("word_type") or "", plural=item.get("plural"),
@@ -1124,22 +1389,24 @@ def _db_lookup(word: str, item: dict, on: Optional[date] = None) -> Lookup:
 
 
 def lookup(con: sqlite3.Connection, word: str, sentence: str = "", *,
-           complete: Optional[CompleteFn] = None, lex: Optional[Lexicon] = None) -> Lookup:
+           complete: Optional[CompleteFn] = None, lex: Optional[Lexicon] = None,
+           language: str = LANGUAGE) -> Lookup:
     """Meaning of *word* as used in *sentence*: from the DB when the word is
     there (no LLM call), otherwise one cached LLM call.  Reads only."""
     word = word.strip()
-    lex = lex or build_lexicon(load_items(con))
+    lex = lex or build_lexicon(load_items(con, language), language)
+    language = lex.language
     vid = _find_word(lex, word, sentence)
     if vid is not None:
-        return _db_lookup(word, lex.items[vid])
-    ai = ai_lookup(word, sentence, complete)
+        return _db_lookup(word, lex.items[vid], language=language)
+    ai = ai_lookup(word, sentence, complete, language)
     # The model's lemma may be in the DB although this form was not matched.
     vid = _find_term(lex, ai["deutsch_mit_artikel"], ai["lemma"])
     if vid is not None:
-        found = _db_lookup(word, lex.items[vid])
+        found = _db_lookup(word, lex.items[vid], language=language)
         found.form, found.sentence_en = ai["form"], ai["sentence_en"]
         return found
-    common = norm(word) in COMMON_WORDS
+    common = norm(word, language) in common_words(language)
     return Lookup(word=word, lemma=ai["lemma"], de=ai["deutsch_mit_artikel"], en=ai["englisch"],
                   status="known" if common else "new", source="ai", word_type=ai["word_type"],
                   plural=ai["plural"], notes=ai["hinweise"], af=ai["afrikaans"], form=ai["form"],
@@ -1164,13 +1431,15 @@ class SaveResult:
         return asdict(self)
 
 
-def cloze_target(sentence: str, word: str, lemma: str, word_type: str) -> Optional[str]:
+def cloze_target(sentence: str, word: str, lemma: str, word_type: str,
+                 language: str = LANGUAGE) -> Optional[str]:
     """What a gap-fill drill should blank in *sentence*: the tapped word, or
-    ``"stehe … auf"`` when *lemma* is a separable verb split in the sentence."""
+    ``"stehe … auf"`` when *lemma* is a separable verb split in the sentence
+    (German only)."""
     from german_pipeline.drills import CLOZE_PART_SEP
     if not sentence:
         return None
-    if word_type == "verb" or kind_of({"word_type": word_type}) == "verb":
+    if language == "de" and (word_type == "verb" or kind_of({"word_type": word_type}) == "verb"):
         hw = _strip_article(lemma).lower()
         if hw.startswith("sich "):
             hw = hw[5:]
@@ -1186,7 +1455,7 @@ def cloze_target(sentence: str, word: str, lemma: str, word_type: str) -> Option
 
 
 def save(con: sqlite3.Connection, word: str, sentence: str = "", *,
-         complete: Optional[CompleteFn] = None) -> SaveResult:
+         complete: Optional[CompleteFn] = None, language: str = LANGUAGE) -> SaveResult:
     """Save *word* (as used in *sentence*) as a new vocab item.
 
     Duplicates are detected first (the word, its lemma or its article form
@@ -1196,16 +1465,17 @@ def save(con: sqlite3.Connection, word: str, sentence: str = "", *,
     ``ingest_export.upsert_vocab_items``, source ``pipeline:reader``) with
     ``word_type`` / ``plural`` / ``lemma``, and *sentence* is stored as its
     example (``style_tag = "reader"``).  It has no review state yet, so it
-    enters the daily plan as a new item.  Commits.
+    enters the daily plan as a new item.  Commits.  *language* is the item's
+    language (``"fr"``: a French item, issue #115).
     """
     from german_pipeline import ingest_export, storage
 
     word = word.strip()
     sentence = " ".join((sentence or "").split())
-    lex = build_lexicon(load_items(con))
+    lex = build_lexicon(load_items(con, language), language)
     vid = _find_word(lex, word, sentence)
     if vid is None:
-        ai = ai_lookup(word, sentence, complete)
+        ai = ai_lookup(word, sentence, complete, language)
         vid = _find_term(lex, ai["deutsch_mit_artikel"], ai["lemma"])
     if vid is not None:
         info = item_info(lex.items[vid])
@@ -1216,12 +1486,12 @@ def save(con: sqlite3.Connection, word: str, sentence: str = "", *,
     enriched = [{"deutsch": ai["lemma"], "deutsch_mit_artikel": ai["deutsch_mit_artikel"],
                  "englisch": ai["englisch"], "afrikaans": ai["afrikaans"], "hinweise": ai["hinweise"]}]
     rows = chat_import.build_rows(approved, enriched)
-    ingest_export.upsert_vocab_items(con, rows, SOURCE, LANGUAGE)          # commits
+    ingest_export.upsert_vocab_items(con, rows, SOURCE, language)          # commits
     row = rows[0]
     found = con.execute(
         "SELECT id FROM vocab_items WHERE de_mit_artikel = ? AND en = ? AND language = ? "
         "ORDER BY id DESC LIMIT 1",
-        (row["de_mit_artikel"], row["en"], LANGUAGE),
+        (row["de_mit_artikel"], row["en"], language),
     ).fetchone()
     if found is None:                                             # pragma: no cover - upsert always writes
         raise RuntimeError("The word was not saved.")
@@ -1236,7 +1506,7 @@ def save(con: sqlite3.Connection, word: str, sentence: str = "", *,
     if sentence and sentence not in storage.fetch_existing_example_sentences(con, vid):
         storage.insert_example(con, vocab_id=vid, de_sentence=sentence, en_sentence=ai["sentence_en"],
                                difficulty=2, style_tag=EXAMPLE_STYLE,
-                               cloze=cloze_target(sentence, word, ai["lemma"], ai["word_type"]))
+                               cloze=cloze_target(sentence, word, ai["lemma"], ai["word_type"], language))
     con.commit()
     item = {"id": vid, "de": row["de"], "de_mit_artikel": row["de_mit_artikel"], "en": row["en"],
             "box": None, "due_date": None}
