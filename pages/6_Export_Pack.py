@@ -12,7 +12,12 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from german_pipeline import storage
-from ui_utils import build_plotly_layout, cutoff_iso, get_db_path, get_plotly_colors, list_sources, open_db
+from ui_utils import (build_plotly_layout, cutoff_iso, get_db_path, get_language, get_plotly_colors,
+                      language_name, list_sources, open_db)
+
+# The sidebar's language (issues #103, #131): its items, its latest import.
+lang = get_language()
+WORD_COL = language_name(lang)          # column header: "German" or "French"
 
 # ---------------------------------------------------------------------------
 # CSS
@@ -142,7 +147,7 @@ if not Path(db_path).exists():
 # Header
 # ---------------------------------------------------------------------------
 
-st.markdown("## 📦 Export Pack")
+st.markdown(f"## 📦 Export Pack · {WORD_COL}")
 st.markdown(
     '<p class="pack-subtitle" style="margin-top:-0.4rem;font-size:0.9rem;">'
     'Build a focused Anki study deck from your weakest vocabulary items — '
@@ -201,7 +206,7 @@ if st.button("Generate Pack →", type="primary", use_container_width=True):
     if source_choice == "Auto (latest pipeline)":
         con = open_db(db_path)
         try:
-            resolved_source = storage.get_latest_pipeline_source(con)
+            resolved_source = storage.get_latest_pipeline_source(con, lang)
         finally:
             con.close()
         source, source_prefix, pipeline_only = resolved_source, None, True
@@ -217,12 +222,15 @@ if st.button("Generate Pack →", type="primary", use_container_width=True):
             source=source, source_prefix=source_prefix,
             default_pipeline_only=pipeline_only,
             min_attempts=int(min_attempts),
+            language=lang,
         )
 
+        # "Global" drops the source filter, not the language.
         use_global = (alltime_scope == "global")
         missed = storage.query_most_missed_alltime(
             con, top_n=missed_n,
             min_attempts=int(min_attempts),
+            language=lang,
             **(dict() if use_global else dict(
                 source=source,
                 source_prefix=source_prefix,
@@ -267,7 +275,7 @@ if st.button("Generate Pack →", type="primary", use_container_width=True):
         notes = v.get("notes") or ""
         pack_rows.append({
             "Pack":          _membership(vid),
-            "German":        v.get("de_mit_artikel") or v.get("de") or "",
+            WORD_COL:        v.get("de_mit_artikel") or v.get("de") or "",
             "English":       v.get("en") or "",
             "Notes":         (notes[:40] + "…" if len(notes) > 40 else notes),
             "Source":        v.get("source", ""),
@@ -400,7 +408,7 @@ if "ep_pack_df" in st.session_state:
         hide_index=True,
         column_config={
             "Pack":          st.column_config.TextColumn("Pack",         width="small"),
-            "German":        st.column_config.TextColumn("German",       width="medium"),
+            WORD_COL:        st.column_config.TextColumn(WORD_COL,       width="medium"),
             "English":       st.column_config.TextColumn("English",      width="medium"),
             "Notes":         st.column_config.TextColumn("Notes",        width="medium"),
             "Source":        st.column_config.TextColumn("Source",       width="small"),
