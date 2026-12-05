@@ -128,7 +128,7 @@ def test_migration_v5_groups_past_answers_by_time_gaps(tmp_path):
 
     con = storage.connect(path)
     storage.init_db(con)
-    assert storage.schema_version(con) == storage.SCHEMA_VERSION == 5
+    assert storage.schema_version(con) == storage.SCHEMA_VERSION
     assert [r[0] for r in con.execute("SELECT session_id FROM attempts ORDER BY id")] == [
         "gap-1", "gap-1", "gap-1", "gap-4", "gap-5", "gap-5"]
     # Runs once; new answers keep their own ids.

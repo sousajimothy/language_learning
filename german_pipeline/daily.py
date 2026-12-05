@@ -271,17 +271,19 @@ def today_plan(
     default_pipeline_only: bool = False,
     days: int = 7,
     settings: Optional[Settings] = None,
+    language: Optional[str] = storage.DEFAULT_LANGUAGE,
 ) -> TodayPlan:
     """Build today's plan for the items matching the source filter.
 
-    Default: all sources.  Reads only (needs the ``review_state`` table,
+    Default: all sources, German items only (*language*, #100).  Reads only (needs the ``review_state`` table,
     which :func:`storage.init_db` creates; without it every item is new).
     """
     today = today or srs.today()
     settings = settings or get_settings(con)
     goal = settings.goal
     today_iso = today.isoformat()
-    frag, params, _ = storage._build_source_filter(source, source_prefix, default_pipeline_only)
+    frag, params, _ = storage.vocab_filter(con, source, source_prefix, default_pipeline_only,
+                                           language)
 
     if _has_table(con, "review_state"):
         rows = con.execute(

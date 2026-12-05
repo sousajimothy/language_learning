@@ -117,6 +117,7 @@ class Explainer:
     page: Path
     instructions: dict
     exercises: tuple[Exercise, ...]
+    language: str = "de"          # ``vocab_items.language`` of its exercise rows (#100)
 
     @property
     def source(self) -> str:
@@ -170,6 +171,7 @@ def load(path: Path) -> Explainer:
         slug=data["slug"], title=data["title"], summary=data.get("summary", ""),
         page=Path(path).with_name(data["page"]), instructions=data.get("instructions") or {},
         exercises=tuple(_exercise(e, rules) for e in data["exercises"]),
+        language=data.get("language", "de"),
     )
 
 
@@ -339,8 +341,10 @@ def ensure_item(con: sqlite3.Connection, exp: Explainer, ex: Exercise) -> int:
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     cur = con.execute(
         "INSERT INTO vocab_items (de, de_mit_artikel, en, af, notes, word_type, lemma, "
-        "created_at, source, enriched_at) VALUES (?, ?, ?, '', ?, 'grammar', ?, ?, ?, ?)",
-        (row["de"], row["de_mit_artikel"], row["en"], row["notes"], ex.id, now, exp.source, now))
+        "created_at, source, enriched_at, language) "
+        "VALUES (?, ?, ?, '', ?, 'grammar', ?, ?, ?, ?, ?)",
+        (row["de"], row["de_mit_artikel"], row["en"], row["notes"], ex.id, now, exp.source, now,
+         exp.language))
     return cur.lastrowid
 
 

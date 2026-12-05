@@ -62,6 +62,9 @@ log = logging.getLogger(__name__)
 SOURCE = "pipeline:tutor"
 #: ``examples.style_tag`` of a correction's corrected sentence.
 EXAMPLE_STYLE = "tutor"
+#: ``vocab_items.language`` of the conversation (German; French comes with
+#: #119).
+LANGUAGE = "de"
 #: ``llm`` purpose of a tutor turn (``OPENAI_MODEL``): corrections need the
 #: better model more than speed.
 PURPOSE = "default"
@@ -139,7 +142,7 @@ def _eligible(item: dict) -> bool:
 
 def _load(con: sqlite3.Connection) -> dict[int, dict]:
     """Eligible items by id (``reader.load_items``: no exercises, no cards)."""
-    return {it["id"]: it for it in reader.load_items(con) if _eligible(it)}
+    return {it["id"]: it for it in reader.load_items(con, LANGUAGE) if _eligible(it)}
 
 
 def _target(item: dict, reason: str) -> Target:
@@ -264,7 +267,7 @@ def used_ids(con_or_items, targets: Sequence[Target], text: str) -> list[int]:
         return []
     ids = {t.vocab_id for t in targets}
     if isinstance(con_or_items, sqlite3.Connection):
-        items = [it for it in reader.load_items(con_or_items) if it["id"] in ids]
+        items = [it for it in reader.load_items(con_or_items, LANGUAGE) if it["id"] in ids]
     else:
         items = [it for it in con_or_items if it["id"] in ids]
     found = _matched(reader.build_lexicon(items), text)
@@ -576,7 +579,8 @@ def _saved_cards(con: sqlite3.Connection) -> dict[tuple[str, str], int]:
     """``{(wrong key, right key): vocab_id}`` for the contrast cards in the DB."""
     out: dict[tuple[str, str], int] = {}
     for vid, de, notes in con.execute(
-            "SELECT id, de, notes FROM vocab_items WHERE word_type = ? ORDER BY id", (contrast.WORD_TYPE,)):
+            "SELECT id, de, notes FROM vocab_items WHERE word_type = ? AND language = ? ORDER BY id",
+            (contrast.WORD_TYPE, LANGUAGE)):
         wrong, _ = contrast.parse_notes(notes)
         if wrong and de:
             out.setdefault((_key(wrong), _key(de)), vid)
@@ -650,7 +654,7 @@ def save(con: sqlite3.Connection, corrections: Iterable[Correction]) -> list[Sav
         # Never update an unrelated item that happens to have the same German + English.
         existing = {ingest_export.normalize_key(d or "") + "\x00" + ingest_export.normalize_key(e or "")
                     for d, e in con.execute("SELECT COALESCE(NULLIF(de_mit_artikel, ''), de), en "
-                                            "FROM vocab_items")}
+                                            "FROM vocab_items WHERE language = ?", (LANGUAGE,))}
         if ingest_export.normalize_key(c.right) + "\x00" + ingest_export.normalize_key(en) in existing:
             en = f"{en} (instead of “{c.wrong}”)"
         approved = [chat_import.TriageItem(line=c.original or c.sentence or c.wrong, speaker="me",
@@ -659,10 +663,11 @@ def save(con: sqlite3.Connection, corrections: Iterable[Correction]) -> list[Sav
         enriched = [{"deutsch": c.right, "deutsch_mit_artikel": c.right, "englisch": en,
                      "afrikaans": "", "hinweise": c.note}]
         rows = chat_import.build_rows(approved, enriched)   # notes: "<note> · instead of: <wrong>"
-        ingest_export.upsert_vocab_items(con, rows, SOURCE)  # commits
+        ingest_export.upsert_vocab_items(con, rows, SOURCE, LANGUAGE)  # commits
         row = rows[0]
         found = con.execute("SELECT id FROM vocab_items WHERE de_mit_artikel = ? AND en = ? "
-                            "ORDER BY id DESC LIMIT 1", (row["de_mit_artikel"], row["en"])).fetchone()
+                            "AND language = ? ORDER BY id DESC LIMIT 1",
+                            (row["de_mit_artikel"], row["en"], LANGUAGE)).fetchone()
         if found is None:                                     # pragma: no cover - upsert always writes
             raise RuntimeError("The correction was not saved.")
         vid = found[0]

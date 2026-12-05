@@ -295,10 +295,14 @@ def term_key(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def load_existing_terms(con: sqlite3.Connection) -> dict[str, str]:
-    """Map term_key → stored German for every vocab item."""
+def load_existing_terms(con: sqlite3.Connection, language: str = "de") -> dict[str, str]:
+    """Map term_key → stored word for every vocab item in *language*."""
     out: dict[str, str] = {}
-    for de, de_art in con.execute("SELECT de, de_mit_artikel FROM vocab_items").fetchall():
+    has_language = "language" in {r[1] for r in con.execute("PRAGMA table_info(vocab_items)")}
+    for de, de_art in con.execute(
+            "SELECT de, de_mit_artikel FROM vocab_items"
+            + (" WHERE language = ?" if has_language else ""),
+            (language,) if has_language else ()).fetchall():
         for s in (de, de_art):
             if s:
                 out.setdefault(term_key(s), de_art or de)

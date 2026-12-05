@@ -61,9 +61,13 @@ After tuning it on real chats (#28), the same import comes to the phone app (#37
 - Reader: paste or import a text, tap words to save them, and see which words are new and which I already know.
 - AI tutor chats built from my own weak spots, ending with corrections that get saved back into the review queue.
 
+### More than one language (2026-12-05)
+The same app now also teaches French, from A1 to B2, next to German. One app, one database and one Pi; the phone switches between the languages. Epic #95 lays the groundwork (a language on every word, a language profile, a shared streak, the Grammar hub, the language switch); epics #96 to #99 add French level by level. Decisions and how the code tells the languages apart: [LANGUAGES.md](LANGUAGES.md).
+
 ## Decisions so far (2026-11-28)
 - Platform: a PWA with a Python API, keeping the existing engine and SQLite.
 - Phone access in the first version: home PC plus Tailscale. *Replaced on 2026-11-29 (epic #67):* the Raspberry Pi is the home of the app and of the database, backed up nightly to a second Pi; the PC no longer serves the app.
 - Chat input: paste copied text. Screenshots and Graph API sync aren't planned for now.
 - First milestone: smart chat import.
 - *2026-11-30:* Chat Import on the phone (#37) moved from M3 to M1, next to its blocker #28; M3 closes once the word trees are in the phone app (#36).
+- *2026-12-05:* French joins German in the same app (epic #95, see [LANGUAGES.md](LANGUAGES.md)).

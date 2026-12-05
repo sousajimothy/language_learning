@@ -394,11 +394,15 @@ def upsert_vocab_items(
     con: sqlite3.Connection,
     rows: list[dict],
     source: str,
+    language: str = "de",
 ) -> tuple[int, int]:
     """Upsert *rows* into ``vocab_items`` using a normalised match key.
 
     Match key: ``normalize(de_mit_artikel or de)`` + ``\\x00`` +
-               ``normalize(en)``
+               ``normalize(en)``, within *language* (schema v6, #100): the
+               same spelling in two languages (French *chat*, German
+               *Chat*) is two items.  The ``de*`` columns hold the word in
+               the item's language, whatever that language is.
 
     * **INSERT**: sets ``created_at`` (UTC ISO-8601) and ``source``.
     * **UPDATE**: refreshes ``de``, ``de_mit_artikel``, ``en``, ``af``,
@@ -410,10 +414,15 @@ def upsert_vocab_items(
     Returns ``(insert_count, update_count)``.
     """
     # ── Load existing rows into an in-memory index ────────────────────────
+    has_language = "language" in {r[1] for r in con.execute("PRAGMA table_info(vocab_items)")}
+    if not has_language and language != "de":
+        raise ValueError("This database has no language column yet: open it once "
+                         "with the app (init_db) to migrate it to schema v6.")
     existing: dict[str, dict] = {}
     for db_row in con.execute(
         "SELECT id, de, de_mit_artikel, en, af, notes, created_at, source "
-        "FROM vocab_items"
+        "FROM vocab_items" + (" WHERE language = ?" if has_language else ""),
+        (language,) if has_language else (),
     ).fetchall():
         id_, de, de_mit_artikel, en, af, notes, created_at, db_source = db_row
         key = (
@@ -474,8 +483,9 @@ def upsert_vocab_items(
         else:
             con.execute(
                 "INSERT INTO vocab_items "
-                "(de, de_mit_artikel, en, af, notes, created_at, source) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "(de, de_mit_artikel, en, af, notes, created_at, source"
+                + (", language) VALUES (?, ?, ?, ?, ?, ?, ?, ?)" if has_language
+                   else ") VALUES (?, ?, ?, ?, ?, ?, ?)"),
                 (
                     row.get("de") or "",
                     row.get("de_mit_artikel") or "",
@@ -484,7 +494,7 @@ def upsert_vocab_items(
                     row.get("notes") or "",
                     now,
                     source,
-                ),
+                ) + ((language,) if has_language else ()),
             )
             existing[key] = {
                 "id":             None,
