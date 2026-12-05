@@ -42,7 +42,8 @@ IMAGES = tuple(f"german-practice-{s}" for s in SERVICES)
 CONTAINERS = tuple(f"german-practice-{s}-1" for s in SERVICES)
 DEPLOY_LOG = "~/language_learning-deploy.log"
 
-#: ``run(remote shell command) -> (exit code, stdout+stderr text)``
+#: ``run(remote shell command) -> (exit code, text)``: stdout on success,
+#: stdout+stderr on failure (so error tails show the cause).
 Runner = Callable[[str], "tuple[int, str]"]
 
 # Exit codes
@@ -73,6 +74,10 @@ def ssh_runner(host: str, repo: str, timeout: int = 900) -> Runner:
                                errors="replace", timeout=timeout)
         except subprocess.TimeoutExpired:
             return 124, "timed out"
+        if r.returncode == 0:
+            # stderr on success is noise for parsing: Tailscale SSH's
+            # "additional check" banner, warnings. Keep it only for errors.
+            return 0, r.stdout.strip()
         return r.returncode, (r.stdout + r.stderr).strip()
     return run
 
