@@ -432,7 +432,8 @@ def _print_stats_block(
     )
 
 
-def _last_session(con, source, source_prefix, pipeline_only) -> "Optional[sessions_mod.Delta]":
+def _last_session(con, source, source_prefix, pipeline_only,
+                  language: str = "de") -> "Optional[sessions_mod.Delta]":
     """Last session vs. the one before, within the stats source filter (#17).
 
     Needs ``attempts.session_id`` (``stats``/``report`` don't migrate the DB).
@@ -441,7 +442,8 @@ def _last_session(con, source, source_prefix, pipeline_only) -> "Optional[sessio
         return None
     if source is None and source_prefix is None and pipeline_only:
         source_prefix = "pipeline:"
-    return sessions_mod.last_session_delta(con, source=source, source_prefix=source_prefix)
+    return sessions_mod.last_session_delta(con, source=source, source_prefix=source_prefix,
+                                           language=language)
 
 
 def _last_session_value(d: "sessions_mod.Delta") -> str:
@@ -563,8 +565,11 @@ def _print_focus_summary(
     )
 
 
-def _auto_resolve_source(con, source, source_prefix):
+def _auto_resolve_source(con, source, source_prefix, language=None):
     """Auto-select the latest pipeline source when no filter is provided.
+
+    With *language* (issue #131), the latest import that has items in that
+    language: German stats are not narrowed to a French file, or the reverse.
 
     If both *source* and *source_prefix* are ``None``:
 
@@ -584,7 +589,7 @@ def _auto_resolve_source(con, source, source_prefix):
     Exits with code 1 if no pipeline sources exist at all.
     """
     if source is None and source_prefix is None:
-        latest = storage.get_latest_pipeline_source(con)
+        latest = storage.get_latest_pipeline_source(con, language)
         if latest is None:
             typer.echo(
                 "❌ No pipeline sources found in DB.  "
@@ -1709,9 +1714,16 @@ def stats(
             "Mutually exclusive with --source."
         ),
     ),
+    language: str = typer.Option(
+        "de",
+        "--language",
+        help="Language of the items, e.g. 'de' or 'fr' (issue #131).",
+        show_default=True,
+    ),
 ) -> None:
     """Show practice health metrics for the last N days."""
     _validate_source_opts(source, source_prefix)
+    _check_language(language)
 
     if not db.exists():
         typer.echo(f"❌ DB not found: {db}  (run `python cli.py init` first)", err=True)
@@ -1721,7 +1733,9 @@ def stats(
 
     con = storage.connect(db)
     try:
-        source, source_prefix = _auto_resolve_source(con, source, source_prefix)
+        source, source_prefix = _auto_resolve_source(con, source, source_prefix, language)
+        if language != "de":
+            typer.echo(f"Language: {languages_mod.get(language).name}")
         pipeline_only = source is None and source_prefix is None
         s = storage.query_stats(
             con,
@@ -1729,10 +1743,11 @@ def stats(
             source=source,
             source_prefix=source_prefix,
             default_pipeline_only=pipeline_only,
+            language=language,
         )
         day_streak = streak_mod.get_streak(con)
         progress = _xp_progress(con)
-        last_session = _last_session(con, source, source_prefix, pipeline_only)
+        last_session = _last_session(con, source, source_prefix, pipeline_only, language)
     finally:
         con.close()
 
@@ -1778,9 +1793,16 @@ def report(
             "Mutually exclusive with --source."
         ),
     ),
+    language: str = typer.Option(
+        "de",
+        "--language",
+        help="Language of the items, e.g. 'de' or 'fr' (issue #131).",
+        show_default=True,
+    ),
 ) -> None:
     """Show a detailed breakdown of worst-performing items + most-missed all-time."""
     _validate_source_opts(source, source_prefix)
+    _check_language(language)
 
     if not db.exists():
         typer.echo(f"❌ DB not found: {db}  (run `python cli.py init` first)", err=True)
@@ -1790,20 +1812,22 @@ def report(
 
     con = storage.connect(db)
     try:
-        source, source_prefix = _auto_resolve_source(con, source, source_prefix)
+        source, source_prefix = _auto_resolve_source(con, source, source_prefix, language)
+        if language != "de":
+            typer.echo(f"Language: {languages_mod.get(language).name}")
         pipeline_only = source is None and source_prefix is None
         s          = storage.query_stats(
             con, cutoff, source=source, source_prefix=source_prefix,
-            default_pipeline_only=pipeline_only,
+            default_pipeline_only=pipeline_only, language=language,
         )
         worst      = storage.query_worst_items(
             con, cutoff, n, source=source, source_prefix=source_prefix,
-            default_pipeline_only=pipeline_only,
+            default_pipeline_only=pipeline_only, language=language,
         )
-        most_missed = storage.query_most_missed_alltime(con)
+        most_missed = storage.query_most_missed_alltime(con, language=language)
         day_streak = streak_mod.get_streak(con)
         progress = _xp_progress(con)
-        last_session = _last_session(con, source, source_prefix, pipeline_only)
+        last_session = _last_session(con, source, source_prefix, pipeline_only, language)
     finally:
         con.close()
 
@@ -2534,6 +2558,12 @@ def export_pack(
         help="Directory to write the exported files into.",
         show_default=True,
     ),
+    language: str = typer.Option(
+        "de",
+        "--language",
+        help="Language of the items, e.g. 'de' or 'fr' (issue #131).",
+        show_default=True,
+    ),
 ) -> None:
     """Export worst + most-missed items as a timestamped Anki TSV and full CSV.
 
@@ -2552,6 +2582,7 @@ def export_pack(
       • Most-missed N  — highest all-time miss count, ≥ ``--min-attempts`` total
     """
     _validate_source_opts(source, source_prefix)
+    _check_language(language)
 
     if not db.exists():
         typer.echo(f"❌ DB not found: {db}  (run `python cli.py init` first)", err=True)
@@ -2561,7 +2592,9 @@ def export_pack(
 
     con = storage.connect(db)
     try:
-        source, source_prefix = _auto_resolve_source(con, source, source_prefix)
+        source, source_prefix = _auto_resolve_source(con, source, source_prefix, language)
+        if language != "de":
+            typer.echo(f"Language: {languages_mod.get(language).name}")
         pipeline_only = source is None and source_prefix is None
 
         # ── Worst items: window, source-filtered ──────────────────────────
@@ -2570,6 +2603,7 @@ def export_pack(
             source=source, source_prefix=source_prefix,
             default_pipeline_only=pipeline_only,
             min_attempts=min_attempts,
+            language=language,
         )
 
         # ── Most-missed: all-time, scope-dependent ────────────────────────
@@ -2577,7 +2611,8 @@ def export_pack(
             missed = storage.query_most_missed_alltime(
                 con, top_n=missed_n,
                 min_attempts=min_attempts,
-                # no source filter — global scope
+                language=language,
+                # no source filter — global scope (the language still applies)
             )
         else:   # filtered
             missed = storage.query_most_missed_alltime(
@@ -2585,6 +2620,7 @@ def export_pack(
                 min_attempts=min_attempts,
                 source=source, source_prefix=source_prefix,
                 default_pipeline_only=pipeline_only,
+                language=language,
             )
 
         # ── Union by vocab_id ─────────────────────────────────────────────

@@ -15,7 +15,7 @@ import streamlit as st
 from german_pipeline import storage
 from ui_utils import (
     build_plotly_layout, cutoff_iso, fmt_rate, fmt_ts,
-    get_db_path, get_plotly_colors, list_sources, open_db,
+    get_db_path, get_language, get_plotly_colors, language_name, list_sources, open_db,
 )
 
 # ---------------------------------------------------------------------------
@@ -486,11 +486,15 @@ with st.container(border=True):
 
 cutoff = cutoff_iso(days)
 
+# The sidebar's language (issues #103, #131): its items, its latest import.
+lang = get_language()
+WORD_COL = language_name(lang)          # column header: "German" or "French"
+
 # Resolve source
 if source_choice == "Auto (latest pipeline)":
     con = open_db(db_path)
     try:
-        resolved_source = storage.get_latest_pipeline_source(con)
+        resolved_source = storage.get_latest_pipeline_source(con, lang)
     finally:
         con.close()
     source, source_prefix, pipeline_only = resolved_source, None, True
@@ -509,6 +513,7 @@ try:
         con, cutoff,
         source=source, source_prefix=source_prefix,
         default_pipeline_only=pipeline_only,
+        language=lang,
     )
 finally:
     con.close()
@@ -517,7 +522,7 @@ filter_label = stats.get("filter_label", source_choice)
 _c = get_plotly_colors()   # theme-aware colour palette for all charts this render
 
 # ── Page header — fills the placeholders reserved at the top of the page ──────
-title_slot.markdown("## 📋 Report")
+title_slot.markdown(f"## 📋 Report · {WORD_COL}")
 pill_slot.markdown(
     f'<div style="margin-top:-0.75rem;margin-bottom:0.75rem;">'
     f'<span class="filter-pill">Last {days} days · {filter_label}</span>'
@@ -564,6 +569,7 @@ try:
         con, cutoff, worst_n,
         source=source, source_prefix=source_prefix,
         default_pipeline_only=pipeline_only,
+        language=lang,
         min_attempts=0 if include_unattempted else 1,
     )
 finally:
@@ -607,7 +613,7 @@ if worst_rows:
 
     # ── Table ─────────────────────────────────────────────────────────────────
     tbl = worst_df.rename(columns={
-        "de_display":       "German",
+        "de_display":       WORD_COL,
         "en":               "English",
         "acc_window":       "Accuracy",
         "attempts_window":  "Attempts",
@@ -617,7 +623,7 @@ if worst_rows:
     tbl["Last seen"] = tbl["Last seen"].apply(lambda x: x[:10] if x else "—")
 
     st.dataframe(
-        tbl[["German", "English", "Accuracy", "Attempts", "Near-miss", "Last seen"]],
+        tbl[[WORD_COL, "English", "Accuracy", "Attempts", "Near-miss", "Last seen"]],
         width="stretch",
         hide_index=True,
         column_config={
@@ -628,7 +634,7 @@ if worst_rows:
                 format="%.0f%%",
                 help="Window accuracy rate",
             ),
-            "German":    st.column_config.TextColumn("German",    width="medium"),
+            WORD_COL:    st.column_config.TextColumn(WORD_COL,    width="medium"),
             "English":   st.column_config.TextColumn("English",   width="medium"),
             "Last seen": st.column_config.TextColumn("Last seen", width="small"),
         },
@@ -636,7 +642,7 @@ if worst_rows:
 
     # ── Export ────────────────────────────────────────────────────────────────
     _build_exports(
-        tbl[["German", "English", "Accuracy", "Attempts", "Near-miss", "Last seen"]],
+        tbl[[WORD_COL, "English", "Accuracy", "Attempts", "Near-miss", "Last seen"]],
         title=f"Worst {worst_n} Items — Last {days} Days",
         file_stem=f"worst_items_{days}d",
         pct_cols=["Accuracy"],
@@ -663,13 +669,14 @@ try:
         con, top_n=missed_n,
         source=source, source_prefix=source_prefix,
         default_pipeline_only=pipeline_only,
+        language=lang,
     )
 finally:
     con.close()
 
 if missed_rows:
     missed_df = pd.DataFrame(missed_rows).rename(columns={
-        "de_display":     "German",
+        "de_display":     WORD_COL,
         "en":             "English",
         "miss_count":     "Times missed",
         "total_attempts": "Total attempts",
@@ -678,7 +685,7 @@ if missed_rows:
 
     # ── Scatter: missed count vs all-time accuracy ────────────────────────────
     scatter_df = missed_df.copy()
-    scatter_df["label"] = scatter_df["German"].fillna(scatter_df["English"]).str[:24]
+    scatter_df["label"] = scatter_df[WORD_COL].fillna(scatter_df["English"]).str[:24]
     scatter_df["color"] = scatter_df["All-time accuracy"].apply(
         lambda a: "#FC8181" if a < 0.4 else ("#ECC94B" if a < 0.7 else "#48BB78")
     )
@@ -727,7 +734,7 @@ if missed_rows:
 
     # ── Table ─────────────────────────────────────────────────────────────────
     st.dataframe(
-        missed_df[["German", "English", "Times missed", "Total attempts", "All-time accuracy"]],
+        missed_df[[WORD_COL, "English", "Times missed", "Total attempts", "All-time accuracy"]],
         width="stretch",
         hide_index=True,
         column_config={
@@ -737,7 +744,7 @@ if missed_rows:
                 max_value=1,
                 format="%.0f%%",
             ),
-            "German":         st.column_config.TextColumn("German",         width="medium"),
+            WORD_COL:         st.column_config.TextColumn(WORD_COL,         width="medium"),
             "English":        st.column_config.TextColumn("English",        width="medium"),
             "Times missed":   st.column_config.NumberColumn("Times missed", width="small"),
             "Total attempts": st.column_config.NumberColumn("Attempts",     width="small"),
@@ -746,7 +753,7 @@ if missed_rows:
 
     # ── Export ────────────────────────────────────────────────────────────────
     _build_exports(
-        missed_df[["German", "English", "Times missed", "Total attempts", "All-time accuracy"]],
+        missed_df[[WORD_COL, "English", "Times missed", "Total attempts", "All-time accuracy"]],
         title=f"Most Missed — All-Time Top {missed_n}",
         file_stem="most_missed_alltime",
         pct_cols=["All-time accuracy"],

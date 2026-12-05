@@ -825,8 +825,9 @@ def query_most_missed_alltime(
     restrict to a specific vocabulary set (e.g. for the ``export-pack``
     ``filtered`` scope).
 
-    Each dict has keys: ``id``, ``de_display``, ``miss_count``,
-    ``total_attempts``, ``acc_alltime``.
+    Each dict has keys: ``id``, ``de_display``, ``en``, ``miss_count``,
+    ``total_attempts``, ``acc_alltime``.  (``en`` is what the Report page's
+    "Most missed" chart and table show next to the word.)
     """
     frag, src_params, _ = vocab_filter(
         con, source, source_prefix, default_pipeline_only, language
@@ -835,6 +836,7 @@ def query_most_missed_alltime(
         "SELECT "
         "    v.id, "
         "    COALESCE(NULLIF(v.de_mit_artikel, ''), v.de)  AS de_display, "
+        "    v.en                                          AS en, "
         "    SUM(1 - a.is_correct)                         AS miss_count, "
         "    COUNT(a.id)                                   AS total_attempts, "
         "    AVG(a.is_correct)                             AS acc_alltime "
