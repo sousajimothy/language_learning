@@ -35,6 +35,10 @@ but German with a 422 for now (French: issues #115 and #119).
   article) or its example sentence read aloud in the item's language (issue
   #105, ``tts.cached_clip``): an MP3 made on first use and kept in
   ``$GERMAN_PIPELINE_AUDIO_DIR`` (default: ``audio/`` next to the DB).
+  A new clip is transcribed once in its language and compared with its
+  text, with one more try on a mismatch (issue #133); a clip that still
+  does not match is kept and logged.  ``$GERMAN_PIPELINE_CHECK_CLIPS=0``
+  turns the check off.
 * ``POST /answers`` — grade one answer, save it to ``attempts`` and update
   the review schedule (``grade.grade`` + ``storage.record_attempt``).  The
   reply has a feedback ``note`` for typos and umlaut/ß slips
@@ -784,7 +788,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
               kind: Literal["word", "sentence"] = Query("word", description="The item or its example."),
               con: sqlite3.Connection = Depends(get_con)) -> FileResponse:
         """The item (with its article) or its example sentence read aloud in
-        the item's language (issue #105).  Made once, then served from disk."""
+        the item's language (issue #105).  Made once (and checked, #133),
+        then served from disk."""
         item = _load_item(con, vocab_id)
         if item is None:
             raise HTTPException(404, f"No vocab item {vocab_id}.")
@@ -796,7 +801,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         if not text:
             raise HTTPException(404, f"Item {vocab_id} has no {kind} to read.")
         try:
-            clip = tts.cached_clip(text, kind, item.get("language") or languages.DEFAULT, audio_dir)
+            clip = tts.cached_clip(text, kind, item.get("language") or languages.DEFAULT, audio_dir,
+                                   check=tts.openai_check_clip if tts.clip_check_enabled() else None)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
         except llm.LLMError as exc:
