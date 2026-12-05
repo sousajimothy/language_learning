@@ -39,11 +39,14 @@ def _item(ex: explainers.Exercise, vid: int = 900) -> dict:
 # ---------------------------------------------------------------------------
 
 def test_every_explainer_file_loads_and_is_consistent():
-    files = sorted(explainers.DIR.glob("*.json"))
+    files = sorted(explainers.DIR.glob("*/*.json"))
     assert files and len(explainers.all_explainers()) == len(files)
+    assert not list(explainers.DIR.glob("*.json")), "explainers live in <language>/ folders (#104)"
     for exp in explainers.all_explainers():
         assert exp.page.is_file(), exp.page
-        raw = json.loads((explainers.DIR / f"{exp.page.stem}.json").read_text(encoding="utf-8"))
+        assert exp.page.parent.name == exp.language
+        assert exp.level in explainers.LEVELS and exp.group
+        raw = json.loads(exp.page.with_suffix(".json").read_text(encoding="utf-8"))
         rules = raw["rules"]
         assert set(exp.instructions) == {"form", "choice"}
         ids = [e.id for e in exp.exercises]
@@ -279,7 +282,7 @@ def test_exercise_set_order_due_then_new_then_rest(db):
         assert [e.exercise.id for e in explainers.exercise_set(con, K2, n=3, today=today)] == \
             [third.id, first.id, K2.exercises[3].id]
         assert explainers.progress(con, K2, today) == {"exercises": len(K2.exercises),
-                                                       "practised": 2, "due": 1}
+                                                       "practised": 2, "known": 0, "due": 1}
     finally:
         con.close()
 
@@ -317,8 +320,9 @@ def test_explainer_list(client):
     assert r.status_code == 200
     k2 = next(e for e in r.json() if e["slug"] == "konjunktiv-ii")
     assert k2 == {"slug": "konjunktiv-ii", "title": "Konjunktiv II", "summary": K2.summary,
-                  "url": "/app/explainers/konjunktiv-ii", "exercises": len(K2.exercises),
-                  "practised": 0, "due": 0}
+                  "url": "/app/explainers/konjunktiv-ii", "language": "de", "level": "B1",
+                  "group": "Verbs", "exercises": len(K2.exercises), "practised": 0, "known": 0,
+                  "due": 0}
 
 
 def test_exercise_set_reads_only_and_hides_answers(client, db):
@@ -422,4 +426,4 @@ def test_phone_app_knows_the_new_drills():
 
 def test_streamlit_page_embeds_the_same_file():
     page = (ROOT / "pages" / "8_Explainers.py").read_text(encoding="utf-8")
-    assert "explainers.all_explainers()" in page and "WIDGET_HTML" not in page
+    assert "explainers.all_explainers(\"de\")" in page and "WIDGET_HTML" not in page

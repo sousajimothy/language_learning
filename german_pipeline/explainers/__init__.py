@@ -2,9 +2,10 @@
 german_pipeline.explainers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 Grammar explainers with short exercises (issue #42), starting with
-Konjunktiv II.
+Konjunktiv II, and the Grammar hub that lists them (issue #104).
 
-An explainer is two files in this folder:
+An explainer (a grammar *topic*) is two files in its language's folder,
+``de/`` or ``fr/`` (the folder name is the language code):
 
 * ``<name>.json`` — the curated exercises (see below) plus a title, a one-line
   summary, the instructions shown with each exercise kind and the rules the
@@ -14,8 +15,15 @@ An explainer is two files in this folder:
   (``german_pipeline.api``) and the Streamlit Explainers page embeds the same
   file, so there is one copy.
 
-Every ``*.json`` file here is picked up automatically; adding an explainer
-needs no code change (see ``README.md`` in this folder).
+Every ``<language>/*.json`` file here is picked up automatically; adding an
+explainer needs no code change (see ``README.md`` in this folder).
+
+The Grammar hub
+---------------
+Each JSON names the topic's ``level`` (``A1`` to ``B2``), its ``group``
+(e.g. "Verbs") and its ``order`` within the group.  :func:`hub` groups a
+language's topics by level and group with progress per topic and per level;
+a level without topics is listed empty (the phone shows "coming soon").
 
 Exercises
 ---------
@@ -59,6 +67,12 @@ from pathlib import Path
 from typing import Optional
 
 DIR = Path(__file__).resolve().parent
+
+#: The hub's levels, in order.  Every topic has one of them.
+LEVELS: tuple[str, ...] = ("A1", "A2", "B1", "B2")
+#: Groups listed first, in this order; other groups follow alphabetically.
+GROUPS: tuple[str, ...] = ("Nouns and articles", "Verbs", "Building sentences",
+                           "Describing things")
 
 #: ``vocab_items.source`` prefix of exercise rows.
 SOURCE_PREFIX = "explainer:"
@@ -118,6 +132,13 @@ class Explainer:
     instructions: dict
     exercises: tuple[Exercise, ...]
     language: str = "de"          # ``vocab_items.language`` of its exercise rows (#100)
+    level: str = "B1"             # one of LEVELS (#104)
+    group: str = "Verbs"          # hub group within the level
+    order: int = 0                # position within the group
+
+    @property
+    def sort_key(self) -> tuple:
+        return (LEVELS.index(self.level), _group_key(self.group), self.order, self.title)
 
     @property
     def source(self) -> str:
@@ -164,28 +185,60 @@ def _exercise(raw: dict, rules: dict) -> Exercise:
     raise ValueError(f"unknown exercise kind {raw['kind']!r} in {raw.get('id')!r}")
 
 
+def _group_key(group: str) -> tuple:
+    return (GROUPS.index(group), "") if group in GROUPS else (len(GROUPS), group.lower())
+
+
 def load(path: Path) -> Explainer:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    """One explainer JSON.  Its language is its folder's name (a ``language``
+    field, when given, must agree)."""
+    path = Path(path)
+    data = json.loads(path.read_text(encoding="utf-8"))
     rules = data.get("rules") or {}
+    folder = path.parent.name
+    language = data.get("language", folder)
+    if language != folder:
+        raise ValueError(f"{path}: language {language!r} but folder {folder!r}")
+    level = data.get("level")
+    if level not in LEVELS:
+        raise ValueError(f"{path}: level must be one of {', '.join(LEVELS)}, not {level!r}")
+    if not data.get("group"):
+        raise ValueError(f"{path}: a group is needed (e.g. {GROUPS[1]!r})")
     return Explainer(
         slug=data["slug"], title=data["title"], summary=data.get("summary", ""),
-        page=Path(path).with_name(data["page"]), instructions=data.get("instructions") or {},
+        page=path.with_name(data["page"]), instructions=data.get("instructions") or {},
         exercises=tuple(_exercise(e, rules) for e in data["exercises"]),
-        language=data.get("language", "de"),
+        language=language, level=level, group=data["group"], order=int(data.get("order", 0)),
     )
+
+
+def load_dir(root: Path) -> dict[str, Explainer]:
+    """Every ``<root>/<language>/*.json``, by slug.  Folders must be language
+    codes (``german_pipeline.languages``); slugs are unique across languages
+    (they are the page URL and the exercises' ``source``)."""
+    from german_pipeline import languages
+    out: dict[str, Explainer] = {}
+    for path in sorted(Path(root).glob("*/*.json")):
+        if path.parent.name not in languages.codes():
+            raise ValueError(f"{path}: {path.parent.name!r} is not a language code "
+                             f"({', '.join(languages.codes())})")
+        ex = load(path)
+        if ex.slug in out:
+            raise ValueError(f"{path}: slug {ex.slug!r} is used twice")
+        out[ex.slug] = ex
+    return dict(sorted(out.items(), key=lambda kv: (kv[1].language != "de", kv[1].language,
+                                                    kv[1].sort_key)))
 
 
 @lru_cache(maxsize=1)
 def _registry() -> dict[str, Explainer]:
-    out: dict[str, Explainer] = {}
-    for path in sorted(DIR.glob("*.json")):
-        ex = load(path)
-        out[ex.slug] = ex
-    return out
+    return load_dir(DIR)
 
 
-def all_explainers() -> list[Explainer]:
-    return list(_registry().values())
+def all_explainers(language: Optional[str] = None) -> list[Explainer]:
+    """Every explainer (German first, then by level, group and order), or
+    only *language*'s."""
+    return [e for e in _registry().values() if language is None or e.language == language]
 
 
 def get(slug: str) -> Optional[Explainer]:
@@ -380,14 +433,40 @@ def exercise_set(con: sqlite3.Connection, exp: Explainer, *, n: int = SET_SIZE,
 
 
 def progress(con: sqlite3.Connection, exp: Explainer, today: Optional[date] = None) -> dict:
-    """``{"exercises", "practised", "due"}`` for the explainer list."""
+    """``{"exercises", "practised", "known", "due"}`` for the explainer list:
+    exercises answered at least once, those at ``srs.KNOWN_BOX`` or above
+    (known), and practised ones due for review today."""
     from german_pipeline import srs
     today = today or srs.today()
     ids = list(item_ids(con, exp).values())
-    practised = due = 0
+    practised = known = due = 0
     for vid in ids:
         state = srs.get_state(con, vid)
         if state is not None:
             practised += 1
+            known += state.box >= srs.KNOWN_BOX
             due += state.due_date <= today
-    return {"exercises": len(exp.exercises), "practised": practised, "due": due}
+    return {"exercises": len(exp.exercises), "practised": practised, "known": known, "due": due}
+
+
+_COUNTS = ("exercises", "practised", "known", "due")
+
+
+def hub(con: sqlite3.Connection, language: str = "de",
+        today: Optional[date] = None) -> dict:
+    """The Grammar hub of *language* (issue #104): every level of
+    :data:`LEVELS` (empty ones too), each with its groups of topics and the
+    summed progress.  Topics are ``{"explainer": Explainer, **progress}``.
+    Reads only."""
+    levels = []
+    for level in LEVELS:
+        topics = [e for e in all_explainers(language) if e.level == level]
+        groups: dict[str, list[dict]] = {}
+        for e in topics:
+            groups.setdefault(e.group, []).append({"explainer": e, **progress(con, e, today)})
+        entries = [t for g in groups.values() for t in g]
+        levels.append({"level": level, "topics": len(topics),
+                       **{k: sum(t[k] for t in entries) for k in _COUNTS},
+                       "groups": [{"name": name, "topics": ts} for name, ts in groups.items()]})
+    return {"language": language, "topics": sum(lv["topics"] for lv in levels),
+            **{k: sum(lv[k] for lv in levels) for k in _COUNTS}, "levels": levels}
