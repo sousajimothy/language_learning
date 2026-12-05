@@ -2287,6 +2287,14 @@ def _print_proposals(items: list[dict], result) -> None:
         old_wt = it.get("word_type") or "—"
         plural = f"   plural: {p.plural}" if p.plural else ""
         typer.echo(f"    word_type: {old_wt} → {p.word_type}{plural}")
+        if p.article_form:
+            typer.echo(f"    with article: {p.article_form}")
+        if p.en and p.en != it.get("en"):
+            typer.echo(f"    en: {p.en}")
+        if p.af:
+            typer.echo(f"    af: {p.af}")
+        if p.notes:
+            typer.echo(f"    notes: {p.notes}")
         for ex in p.examples:
             marked = ex.de.replace(ex.cloze, f"[{ex.cloze}]", 1) if ex.cloze in ex.de else ex.de
             typer.echo(f"    + {marked}")
@@ -2317,8 +2325,18 @@ def enrich_vocab(
         None, "--price-out", help="USD per 1M output tokens (default: known price for the model)."),
     no_backup: bool = typer.Option(
         False, "--no-backup", help="Skip the automatic DB backup before writing."),
+    language: Optional[str] = typer.Option(
+        None, "--language", help="Only this language's items, e.g. 'fr' (default: every language)."),
+    afrikaans: bool = typer.Option(
+        False, "--afrikaans",
+        help="Also ask for the Afrikaans translation of non-German items (off by default; "
+             "German items get it when imported)."),
 ) -> None:
     """Fill word_type, plural (nouns) and example sentences for existing vocab (#39).
+
+    Items are sent in batches of one language each, with that language's
+    prompt (#105).  French items also get their article form, English and
+    notes (gender, feminine of adjectives, remarks) where those are empty.
 
     Batched and resumable: each batch is committed on its own and an item is
     done once it has been enriched, so re-running continues where it
@@ -2333,6 +2351,8 @@ def enrich_vocab(
     if not db.exists():
         typer.echo(f"❌ DB not found: {db}  (run `python cli.py init` first)", err=True)
         raise typer.Exit(code=1)
+    if language is not None:
+        _check_language(language)
 
     def _cost_line(est: dict) -> str:
         if est["cost_usd"] is None:
@@ -2345,7 +2365,7 @@ def enrich_vocab(
     if dry_run or preview:
         con = _open_readonly(db)
         try:
-            items = enrich.pending_items(con, limit=limit)
+            items = enrich.pending_items(con, limit=limit, language=language)
         finally:
             con.close()
         est = enrich.estimate(items, batch_size, price_in=price_in, price_out=price_out)
@@ -2368,7 +2388,8 @@ def enrich_vocab(
         total_in = total_out = 0
         for group in enrich.batches(sample, batch_size):
             try:
-                result = enrich.request_batch(group)
+                result = enrich.request_batch(
+                    group, afrikaans=afrikaans and group[0].get("language", "de") != "de")
             except llm.LLMError as exc:
                 typer.echo(f"❌ {exc}", err=True)
                 raise typer.Exit(code=1)
@@ -2395,7 +2416,7 @@ def enrich_vocab(
     con = storage.connect(db)
     try:
         storage.init_db(con)   # schema v2 columns (plural, enriched_at, examples.cloze)
-        items = enrich.pending_items(con, limit=limit)
+        items = enrich.pending_items(con, limit=limit, language=language)
         if not items:
             typer.echo("Nothing pending — every item is already enriched.")
             return
@@ -2408,7 +2429,8 @@ def enrich_vocab(
             typer.echo(f"   batch {i}/{total}: {len(result.proposals)} item(s) written"
                        + (f", {len(result.rejected)} left pending" if result.rejected else ""))
 
-        summary = enrich.run(con, items, batch_size=batch_size, on_batch=_progress)
+        summary = enrich.run(con, items, batch_size=batch_size, on_batch=_progress,
+                             afrikaans=afrikaans)
     finally:
         con.close()
 

@@ -26,6 +26,10 @@ Endpoints (JSON):
   the streak freezes.  ``language`` (issue #102, default ``de``) picks the
   language: its plan, daily goal and new-word cap.  The streak and XP are
   shared by all languages.
+* ``GET /audio/{vocab_id}?kind=word|sentence`` — the item (with its
+  article) or its example sentence read aloud in the item's language (issue
+  #105, ``tts.cached_clip``): an MP3 made on first use and kept in
+  ``$GERMAN_PIPELINE_AUDIO_DIR`` (default: ``audio/`` next to the DB).
 * ``POST /answers`` — grade one answer, save it to ``attempts`` and update
   the review schedule (``grade.grade`` + ``storage.record_attempt``).  The
   reply has a feedback ``note`` for typos and umlaut/ß slips
@@ -113,16 +117,18 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from german_pipeline import (contrast, daily, drills, explainers, goals, grade, languages, reader,
-                             sep_verbs, sessions, srs, storage, streak, tutor, word_tree_progress,
-                             xp)
+                             llm, sep_verbs, sessions, srs, storage, streak, tts, tutor,
+                             word_tree_progress, xp)
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
+#: Where clips made by ``GET /audio`` are kept (#105); default ``audio/`` next to the DB.
+AUDIO_DIR_ENV = "GERMAN_PIPELINE_AUDIO_DIR"
 #: Git commit baked into the Docker image (``GIT_COMMIT`` build arg).
 COMMIT_ENV = "APP_COMMIT"
 
@@ -622,6 +628,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     """Build the API for *db_path* (default: ``$GERMAN_PIPELINE_DB`` or
     ``output/german.db``)."""
     path = Path(db_path or os.environ.get(DB_ENV) or DEFAULT_DB)
+    audio_dir = Path(os.environ.get(AUDIO_DIR_ENV) or path.parent / "audio")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -763,6 +770,32 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         if exp is None:
             raise HTTPException(404, f"No explainer '{slug}'.")
         return exp
+
+    @app.get("/audio/{vocab_id}", response_class=FileResponse,
+             responses={200: {"content": {"audio/mpeg": {}}}})
+    def audio(vocab_id: int,
+              kind: Literal["word", "sentence"] = Query("word", description="The item or its example."),
+              con: sqlite3.Connection = Depends(get_con)) -> FileResponse:
+        """The item (with its article) or its example sentence read aloud in
+        the item's language (issue #105).  Made once, then served from disk."""
+        item = _load_item(con, vocab_id)
+        if item is None:
+            raise HTTPException(404, f"No vocab item {vocab_id}.")
+        if kind == "word":
+            text = (item.get("de_mit_artikel") or item.get("de") or "").strip()
+        else:
+            ex = storage.fetch_example(con, vocab_id)
+            text = (ex or {}).get("de") or ""
+        if not text:
+            raise HTTPException(404, f"Item {vocab_id} has no {kind} to read.")
+        try:
+            clip = tts.cached_clip(text, kind, item.get("language") or languages.DEFAULT, audio_dir)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        except llm.LLMError as exc:
+            raise HTTPException(503, f"Speech is not available right now: {exc}")
+        # Content-addressed by the text; no-cache so a corrected item is re-checked.
+        return FileResponse(clip, media_type="audio/mpeg", headers={"Cache-Control": "no-cache"})
 
     @app.get("/languages", response_model=list[LanguageInfo])
     def language_list() -> list[LanguageInfo]:
