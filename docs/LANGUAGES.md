@@ -18,7 +18,7 @@ The app started as a German trainer and now holds French as well (epic #95). Ger
 - Imports match existing words by spelling and English **within one language** (`ingest_export.upsert_vocab_items(..., language=...)`), so French *chat* and German *Chat* are two different items.
 - Every query that builds a queue, the daily plan, stats, weak items, the review forecast or the Reader and tutor word lists goes through `storage.vocab_filter`, which adds `v.language = ?`. Without a language argument it means German (`storage.DEFAULT_LANGUAGE`). Pass `language=None` to see every language.
 - The noun check behind the article boost uses each item's own language: `Substantiv` and `der`/`die`/`das` for German, `nom` and `le`/`la` for French (`languages.noun_sql_case`).
-- Grammar-topic exercise rows take the language of their topic (`Explainer.language`, `"language"` in the topic JSON, default `de`). Reader saves take the language read (#115: `reader.save(..., language=)`); tutor corrections and word-tree verbs are German for now (`tutor.LANGUAGE`).
+- Grammar-topic exercise rows take the language of their topic (`Explainer.language`, `"language"` in the topic JSON, default `de`). Reader saves take the language read (#115: `reader.save(..., language=)`), tutor corrections the language of the chat (#119: `tutor.save(..., language)`); word-tree verbs are German for now.
 
 ## Language profiles
 
@@ -29,7 +29,8 @@ Everything that differs between languages lives in one profile per language: `ge
 - the noun check (Python and SQL) and the words Chat Import strips before it compares terms;
 - the answer normaliser and the accent policy used in grading: which spellings without the special letters are accepted (German `ae` for `ä`; French `oe` for `œ`), the error tag (`umlaut`, `accent`) and its feedback wording;
 - the accent keys shown under typed answers, the greetings and the wording of drills and the phone app;
-- the TTS voice and instructions, and prompt fragments (language name, level wording, JSON keys).
+- the TTS voice and instructions, and prompt fragments (language name, level wording, JSON keys, and for the tutor what to correct and an example note);
+- the tutor's suggested topics (`tutor_topics`, #119).
 
 The phone app gets its part from `GET /languages`.
 
@@ -81,10 +82,10 @@ A lone word can come out in another language, so each new clip is checked once (
 ## Switching language
 
 - **API.** `GET /queue`, `GET /sessions/{id}`, `GET /grammar`, `GET /explainers` and the Reader and tutor endpoints take the query parameter `lang` (`?lang=fr`); `POST /answers` takes `lang` in the body (#103). The older name `language` still works; giving both with different values, or an unknown code, is a `422`. A client that sends neither gets German, exactly as before. A session (`/sessions/{id}`) counts the answers in its language only, and is compared with the previous session in that language.
-- **Phone app.** The home screen has a switch with one button per language (`DE Deutsch`, `FR Français`). The choice is kept on the device (`localStorage`) and sent as `lang` with every call. The top bar shows the language's own name; greetings, the answer placeholder, the accent keys and the "right answer" wording (`app_correct`, `app_correct_slip`) come from the profile. Grammar and the Reader are shown for every language; the word trees and the tutor only for German. The installed app is called **Lingua** (`manifest.json`, `index.html`).
+- **Phone app.** The home screen has a switch with one button per language (`DE Deutsch`, `FR Français`). The choice is kept on the device (`localStorage`) and sent as `lang` with every call. The top bar shows the language's own name; greetings, the answer placeholder, the accent keys and the "right answer" wording (`app_correct`, `app_correct_slip`) come from the profile. Grammar, the Reader and the tutor are shown for every language; the word trees only for German. The installed app is called **Lingua** (`manifest.json`, `index.html`).
 - **Streamlit.** The sidebar has a *Language* select box. Home, Practice, Stats, Report and Export Pack (#131) show that language's plan, daily goal, words and answers; the daily goal saved on the Practice page is that language's. A Practice session keeps the language it started in. The streak and XP stay shared.
 - **Latest import.** "Auto (latest pipeline)" means the latest import *of that language* (`storage.get_latest_pipeline_source(con, language)`), so French pages never narrow to a German file or the reverse. On the command line, `stats`, `report` and `export-pack` take `--language` (default `de`); `practice`, `focus` and `generate-examples` stay German.
-- **German only for now.** The AI tutor answers any other language with a `422` that says so; French comes with #119. French word families (the word trees) are #120.
+- **German only for now.** French word families (the word trees) are #120.
 
 ## French Reader
 
@@ -95,3 +96,15 @@ The Reader reads French with `?lang=fr` (#115; `german_pipeline/reader.py`, ever
 - **Status.** Only French items are matched, with their own schedule: a known German *Chat* never marks the French *chat*. Common words (*le, la, l', est, et, …*) not in the database count as known.
 - **Lookup and save.** The lookup prompt is built from the French profile (`reader.lookup_prompt`) and asks for English notes; no Afrikaans. Lookups are cached per language. A saved word is a French item (`language = 'fr'`, source `pipeline:reader`) with its sentence as the example.
 - **Phone.** The Reader card is on the home screen for every language; the Reader page sends the language picked there, shows its name, and keeps one pasted text per language.
+
+## French tutor
+
+The AI tutor chats in French with `?lang=fr` (#119; `german_pipeline/tutor.py`, every step takes `language`). German chats are unchanged: same prompt (`tutor.SYSTEM_PROMPT`), same matching, same cards.
+
+- **Words in play.** Due and weak French words, like German (`tutor.pick_targets(..., language=)`). Words of the other language are never targets: sending German ids with `lang=fr` is a `422`.
+- **Prompt.** Built from the profile (`tutor.system_prompt`, `tutor.OTHER_PROMPT`): the language's name, what to correct (`prompt["tutor_problems"]`: gender and agreement, être or avoir, elision, accents, …) and an example of a kind note (`prompt["tutor_note_example"]`). Same tone as German (#59): a correction is a more natural way to say it, never "wrong".
+- **Level.** The tutor writes for the learner's French level (`tutor.learner_level`): the highest CEFR level with at least 20 practised words whose source names it (`cefr:fr:A2`, `enrich.item_level`), otherwise the lowest level among the practised words, A1 when none names a level. Grammar exercises and contrast cards don't count.
+- **Words used.** Single words with the French Reader's rules (verb tables, elision: *j'ai pris* uses *prendre*). A phrase counts when it is written out in full or when its words are in one sentence, in any form (*j'en ai besoin* uses *avoir besoin de*); its first word alone (*j'ai*) doesn't.
+- **Topics.** Suggested topics come from the profile (`tutor_topics`): *La vie quotidienne*, *Le travail*, …
+- **Cards.** Saved corrections are French contrast cards (`language = 'fr'`, source `pipeline:tutor`) with the corrected sentence as the example. They come up in the French plan, and "Practise them now" asks `GET /tutor/cards?lang=fr`. A card already saved in French is reported as a duplicate; the same words saved in German are a different card.
+- **Phone.** The Tutor card is on the home screen for every language. The tutor page sends the language picked there, shows its name, has the accent keys of the language under the message box, and keeps one chat per language (German keeps its old key).

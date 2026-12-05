@@ -9,7 +9,7 @@
  *                  button opens this app at #practice={slug}
  *   GET  /grammar?lang=  the Grammar hub (issue #104): one Grammar card on
  *                  the home screen opens #grammar, the topics by level and group
- *   GET  /tutor/cards  contrast cards saved from a tutor chat (issue #45); the
+ *   GET  /tutor/cards?lang=  contrast cards saved from a tutor chat (issue #45); the
  *                  tutor's "Practise them now" opens this app at #cards={ids}
  *   GET  /languages  the language profiles (issue #101): greetings, accent keys
  *                  and wording come from there, not from this file
@@ -289,8 +289,8 @@
       h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '💬'),
       h('span', {}, h('b', {}, 'Tutor'), h('small', {}, ui('app_tutor_subtitle', 'Chat with your due and weak words'))),
       h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
-    // The Reader reads every language (#115); word trees and the tutor are German only for now (#119, #120).
-    const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [readerLink];
+    // The Reader (#115) and the tutor (#119) work in every language; the word trees are German only (#120).
+    const links = langCode() === 'de' ? [tutorLink, trees, readerLink] : [tutorLink, readerLink];
     // Grammar (issue #104): one card that opens the hub of grammar topics.
     try {
       const g = await api(withLang('/grammar'));
@@ -381,7 +381,7 @@
     show(h('p', { class: 'loading' }, 'Getting your cards…'));
     let items;
     try {
-      items = await fetch(`/tutor/cards?ids=${encodeURIComponent(ids)}`).then((r) => {
+      items = await fetch(withLang(`/tutor/cards?ids=${encodeURIComponent(ids)}`)).then((r) => {
         if (!r.ok) throw new Error(`Server error ${r.status}`);
         return r.json();
       });

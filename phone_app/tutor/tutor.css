@@ -93,6 +93,14 @@
 .composer textarea:focus { outline: none; border-color: var(--sep); }
 .composer-row { display: flex; align-items: center; gap: 8px; }
 .composer-row .keys { flex: 1; }
+/* One column that never grows past the box (a scrolling key row must not widen it). */
+.composer-box { grid-template-columns: minmax(0, 1fr); }
+.composer-row .keys.many {
+  display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.composer-row .keys.many::-webkit-scrollbar { display: none; }
+.composer-row .keys.many .key { flex: 0 0 38px; }
 .composer-row .btn.primary { min-width: 96px; }
 .left { font-size: 13px; color: var(--ink-3); margin: 0; display: flex; justify-content: space-between; gap: 8px; }
 .left .btn { min-height: 32px; padding: 2px 10px; font-size: 14px; }

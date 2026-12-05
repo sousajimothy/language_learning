@@ -79,4 +79,5 @@ PROFILE = Profile(
         "key_word": "deutsch",
         "key_word_article": "deutsch_mit_artikel",
     },
+    tutor_topics=("Alltag", "Arbeit", "Wochenende", "Essen & Trinken", "Reisen", "Familie & Freunde"),
 )

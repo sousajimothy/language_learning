@@ -1,5 +1,7 @@
-/* AI tutor (issue #45): a short chat in German that brings in the learner's
- * due and weak words, with a more natural way to say things as it goes.
+/* AI tutor (issue #45): a short chat in German or French (#119) that brings
+ * in the learner's due and weak words, with a more natural way to say things
+ * as it goes.  The language is the one picked on the home screen; every call
+ * sends it as ?lang=.
  *
  * A thin client over the API (german_pipeline/api.py, german_pipeline/tutor.py):
  *   POST /tutor/start   the words in play and the tutor's first message
@@ -7,16 +9,32 @@
  *   POST /tutor/finish  words used and the corrections without duplicates (no LLM)
  *   POST /tutor/save    the ticked corrections become contrast cards
  * "Practise them now" opens the app at #cards=<ids> (GET /tutor/cards).
- * The conversation stays on this phone (localStorage) and is sent with each
- * turn; the server keeps no chat text.
+ * The conversation stays on this phone (localStorage, one chat per language)
+ * and is sent with each turn; the server keeps no chat text.
  */
 (() => {
   'use strict';
 
   const app = document.getElementById('app');
-  const KEY = 'tutor.state';
-  const UMLAUT_KEYS = ['ä', 'ö', 'ü', 'ß'];
-  const TOPICS = ['Alltag', 'Arbeit', 'Wochenende', 'Essen & Trinken', 'Reisen', 'Familie & Freunde'];
+  const LANG_KEY = 'phone.language';
+  const read = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  const LANG = read(LANG_KEY) || 'de';
+  const LANG_NAME = read(`${LANG_KEY}.name`);             // "Deutsch", "Français"
+  // One chat per language; German keeps its old key.
+  const KEY = LANG === 'de' ? 'tutor.state' : `tutor.state.${LANG}`;
+  // Wording per language; the topics match the profiles' tutor_topics.
+  const WORDS = {
+    de: { name: 'German', keys: ['ä', 'ö', 'ü', 'ß'], placeholder: 'Schreib auf Deutsch…',
+      ownTopic: 'Or your own topic, e.g. „mein Garten“', well: 'Schön gemacht! 🎉',
+      topics: ['Alltag', 'Arbeit', 'Wochenende', 'Essen & Trinken', 'Reisen', 'Familie & Freunde'] },
+    fr: { name: 'French', keys: ['é', 'è', 'ê', 'à', 'â', 'ç', 'ô', 'û', 'ù', 'ë', 'ï', 'î', 'œ'],
+      placeholder: 'Écris en français…', ownTopic: 'Or your own topic, e.g. « mon jardin »',
+      well: 'Bien joué ! 🎉',
+      topics: ['La vie quotidienne', 'Le travail', 'Le week-end', 'Manger et boire', 'Les voyages',
+        'La famille et les amis'] },
+  };
+  const W = WORDS[LANG] || WORDS.de;
+  const TOPICS = W.topics;
   const REASON = { due: 'due today', weak: 'tricky lately', learning: 'still learning' };
 
   // { topic, targets, maxTurns, messages: [{role, text, en, corrections, used}], used: [ids], done }
@@ -43,7 +61,7 @@
   }
 
   async function api(path, body) {
-    const r = await fetch(path, {
+    const r = await fetch(`${path}?lang=${encodeURIComponent(LANG)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     if (!r.ok) {
@@ -70,8 +88,8 @@
     const chips = [['', 'Tutor’s choice'], ...TOPICS.map((t) => [t, t])].map(([value, label], i) =>
       h('label', { class: 'topic' },
         h('input', { type: 'radio', name: 'topic', value, checked: i === 0 }), label));
-    const own = h('input', { class: 'own-topic', type: 'text', lang: 'de', maxlength: '80',
-      placeholder: 'Or your own topic, e.g. „mein Garten“', 'aria-label': 'Your own topic',
+    const own = h('input', { class: 'own-topic', type: 'text', lang: LANG, maxlength: '80',
+      placeholder: W.ownTopic, 'aria-label': 'Your own topic',
       oninput: () => { if (own.value.trim()) app.querySelectorAll('input[name=topic]').forEach((r) => { r.checked = false; }); } });
     const go = h('button', { class: 'btn primary block', type: 'button', onclick: () => {
       const picked = app.querySelector('input[name=topic]:checked');
@@ -80,7 +98,7 @@
     app.replaceChildren(h('div', { class: 'card' },
       h('div', { class: 'tutor-intro' },
         h('h1', {}, '💬 Tutor'),
-        h('p', {}, 'A short chat in German. The tutor brings in a few words you’re due to review or still learning, and shows a more natural way to say things as you go. At the end you can keep the ones you want as practice cards.')),
+        h('p', {}, `A short chat in ${W.name}. The tutor brings in a few words you’re due to review or still learning, and shows a more natural way to say things as you go. At the end you can keep the ones you want as practice cards.`)),
       h('fieldset', { class: 'topics' }, h('legend', { class: 'label' }, 'Topic'), chips),
       own,
       h('div', { class: 'stack', style: 'margin-top:14px' }, go),
@@ -119,7 +137,7 @@
         const on = used.has(t.vocab_id);
         return h('li', { class: `word-chip${on ? ' used' : ''}`, title: `${t.en} · ${REASON[t.reason] || ''}` },
           on ? h('span', { class: 'tick', 'aria-label': 'used' }, '✓') : null,
-          h('span', { lang: 'de' }, t.de), h('small', {}, t.en));
+          h('span', { lang: LANG }, t.de), h('small', {}, t.en));
       })));
   }
 
@@ -128,7 +146,7 @@
     return h('div', { class: 'natural' },
       h('p', { class: 'head' }, corrections.length === 1 ? 'A more natural way to say it' : 'More natural ways to say it'),
       corrections.map((c) => h('p', {},
-        h('span', { class: 'pair', lang: 'de' }, h('span', { class: 'was' }, c.wrong),
+        h('span', { class: 'pair', lang: LANG }, h('span', { class: 'was' }, c.wrong),
           h('span', { class: 'arrow', 'aria-label': 'becomes' }, '→'), h('span', { class: 'now' }, c.right)),
         c.note ? [' ', h('span', { class: 'why' }, c.note)] : null)));
   }
@@ -136,7 +154,7 @@
   function bubble(m) {
     if (m.role === 'learner') {
       return h('div', { class: 'msg learner' },
-        h('div', { class: 'bubble', lang: 'de' }, m.text), naturalBox(m.corrections));
+        h('div', { class: 'bubble', lang: LANG }, m.text), naturalBox(m.corrections));
     }
     const en = m.en ? h('p', { class: 'en-text', hidden: true }, m.en) : null;
     const toggle = m.en ? h('button', { class: 'en-toggle', type: 'button', 'aria-expanded': 'false',
@@ -145,7 +163,7 @@
         e.target.setAttribute('aria-expanded', String(!en.hidden));
         e.target.textContent = en.hidden ? 'Show English' : 'Hide English';
       } }, 'Show English') : null;
-    return h('div', { class: 'msg tutor' }, h('div', { class: 'bubble', lang: 'de' }, m.text), toggle, en);
+    return h('div', { class: 'msg tutor' }, h('div', { class: 'bubble', lang: LANG }, m.text), toggle, en);
   }
 
   function typing() {
@@ -172,9 +190,9 @@
         h('p', { class: 'left' }, 'That’s the end of this chat.'),
         h('button', { class: 'btn primary block', type: 'button', onclick: finish }, 'Review the chat')));
     }
-    const area = h('textarea', { lang: 'de', rows: '2', maxlength: '500', autocapitalize: 'sentences',
-      spellcheck: 'false', enterkeyhint: 'send', 'aria-label': 'Your message in German',
-      placeholder: 'Schreib auf Deutsch…' });
+    const area = h('textarea', { lang: LANG, rows: '2', maxlength: '500', autocapitalize: 'sentences',
+      spellcheck: 'false', enterkeyhint: 'send', 'aria-label': `Your message in ${W.name}`,
+      placeholder: W.placeholder });
     area.value = draft || '';
     const grow = () => { area.style.height = 'auto'; area.style.height = `${Math.min(area.scrollHeight + 2, window.innerHeight * 0.3)}px`; };
     area.addEventListener('input', grow);
@@ -184,14 +202,15 @@
         send(area.value);
       }
     });
-    const keys = UMLAUT_KEYS.map((ch) => h('button', { class: 'key', type: 'button', tabindex: '-1',
+    const keys = W.keys.map((ch) => h('button', { class: 'key', type: 'button', tabindex: '-1',
       'aria-label': `Insert ${ch}`, onmousedown: (e) => e.preventDefault(), onclick: () => insertAtCaret(area, ch) }, ch));
     setTimeout(grow, 0);
     return h('div', { class: 'composer' }, h('form', { class: 'composer-box',
       onsubmit: (e) => { e.preventDefault(); send(area.value); } },
       error ? h('p', { class: 'error', role: 'alert' }, error) : null,
       area,
-      h('div', { class: 'composer-row' }, h('div', { class: 'keys' }, keys),
+      // Many accent keys (French) scroll in one row, so the message box stays in view.
+      h('div', { class: 'composer-row' }, h('div', { class: keys.length > 6 ? 'keys many' : 'keys' }, keys),
         h('button', { class: 'btn primary', type: 'submit', disabled: busy }, busy ? '…' : 'Send')),
       h('p', { class: 'left' }, h('span', {}, `${plural(left, 'message')} left`), finishBtn)));
   }
@@ -274,13 +293,13 @@
     const used = new Set(sum.used);
     const usedWords = S.targets.filter((t) => used.has(t.vocab_id));
     const rest = S.targets.filter((t) => !used.has(t.vocab_id));
-    const parts = [h('h1', {}, 'Schön gemacht! 🎉'),
-      h('p', {}, `${plural(sum.learner_turns, 'message')} in German.`)];
+    const parts = [h('h1', {}, W.well),
+      h('p', {}, `${plural(sum.learner_turns, 'message')} in ${W.name}.`)];
     if (usedWords.length) {
-      parts.push(h('p', {}, 'You used ', usedWords.map((t, i) => [i ? ', ' : '', h('b', { lang: 'de' }, t.de)]), '.'));
+      parts.push(h('p', {}, 'You used ', usedWords.map((t, i) => [i ? ', ' : '', h('b', { lang: LANG }, t.de)]), '.'));
     }
     if (rest.length) {
-      parts.push(h('p', { class: 'muted' }, 'Next time maybe: ', rest.map((t, i) => [i ? ', ' : '', h('span', { lang: 'de' }, t.de)]), '.'));
+      parts.push(h('p', { class: 'muted' }, 'Next time maybe: ', rest.map((t, i) => [i ? ', ' : '', h('span', { lang: LANG }, t.de)]), '.'));
     }
 
     const fresh = sum.corrections.filter((c) => c.saved_id == null);
@@ -297,10 +316,10 @@
         if (box) boxes.push([box, c]);
         return h('li', {}, h(saved ? 'div' : 'label', { class: `corr${saved ? ' saved' : ''}` },
           box || h('span', { 'aria-hidden': 'true' }, '✓'),
-          h('span', { class: 'pair', lang: 'de' }, h('span', { class: 'was' }, c.wrong),
+          h('span', { class: 'pair', lang: LANG }, h('span', { class: 'was' }, c.wrong),
             h('span', { class: 'arrow', 'aria-label': 'becomes' }, '→'), h('span', { class: 'now' }, c.right)),
           c.note ? h('p', { class: 'ctx' }, c.note) : null,
-          c.sentence ? h('p', { class: 'ctx', lang: 'de' }, h('i', {}, c.sentence)) : null,
+          c.sentence ? h('p', { class: 'ctx', lang: LANG }, h('i', {}, c.sentence)) : null,
           saved ? h('p', { class: 'ctx' }, h('span', { class: 'saved-tag' }, 'Already in your practice')) : null));
       });
       parts.push(h('ul', { class: 'corr-list' }, items));
@@ -380,6 +399,9 @@
       navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => { /* http: no SW */ });
     });
   }
+
+  const brand = document.querySelector('.brand span');
+  if (brand && LANG_NAME) brand.textContent = LANG_NAME;
 
   // Back to an unfinished chat; a finished one goes straight to its review.
   S = store.load();
