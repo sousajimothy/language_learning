@@ -6,17 +6,19 @@
  * Bump VERSION when the list of shell files changes.
  *
  * The Reader (issue #44) is /app/reader/; its /reader/* API calls are POSTs
- * and never cached.
+ * and never cached.  The tutor (issue #45) is /app/tutor/; its /tutor/* calls
+ * are never cached either (outside /app/).
  * The word trees (issue #36) live under /app/trees/ and are cached the same
  * way as they are opened.  Files are revalidated with the server on every
  * load (cache: 'no-cache'), so the browser's HTTP cache can't keep serving
  * an old app.js after a deploy.
  */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = `phone-shell-${VERSION}`;
 const SHELL = [
   './', 'index.html', 'app.js', 'styles.css', 'manifest.json',
   'reader/', 'reader/reader.js', 'reader/reader.css',
+  'tutor/', 'tutor/tutor.js', 'tutor/tutor.css',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'icons/apple-touch-icon.png',
 ];

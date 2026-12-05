@@ -80,7 +80,7 @@ _TYPO_TWO_LEN: int = 10
 _TYPO_FIXED_END: int = 2
 
 #: Drill types whose typed answers get typo tolerance.
-_TYPO_DRILLS: frozenset[str] = frozenset({"en_to_de", "cloze"})
+_TYPO_DRILLS: frozenset[str] = frozenset({"en_to_de", "cloze", "contrast"})
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -250,14 +250,19 @@ def feedback_note(is_correct: bool, error_tags: str, expected: str,
     Shared by the phone app (through the API), the Practice page and the CLI
     so every UI words typo and umlaut feedback the same way.  With *item*, a
     wrong answer to a grammar explainer exercise (issue #42) gets the rule
-    the exercise practises.
+    the exercise practises, and any answer to a contrast card (issue #45)
+    the explanation of the correction.
     """
     tags = set((error_tags or "").split())
     if item is not None:
-        from german_pipeline import explainers
+        from german_pipeline import contrast, explainers
         rule_note = explainers.feedback_note(item, is_correct, error_tags, expected)
         if rule_note:
             return rule_note
+        # Contrast cards (issue #45): the tutor's explanation after every answer.
+        contrast_note = contrast.feedback_note(item, is_correct, error_tags, expected)
+        if contrast_note:
+            return contrast_note
     from german_pipeline import sep_verbs   # sep_verbs imports this module
     sep_note = sep_verbs.feedback_note(is_correct, error_tags, expected)
     if sep_note:

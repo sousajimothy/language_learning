@@ -23,6 +23,7 @@ drill type          ×      why
 ``cloze``           1.5    recall a word inside a sentence (hardest)
 ``sep_verb``        1.5    type a (separable) verb in its sentence (#38)
 ``grammar_form``    1.5    type a grammar form in its sentence (#42)
+``contrast``        1.5    type the natural form for a correction (#45)
 ``article``         1.2    type der/die/das from memory
 ``en_to_de``        1.0    type the German word
 ``mcq_en_to_de``    1.0    multiple choice
@@ -59,6 +60,7 @@ MULTIPLIER: dict[str, float] = {
     "cloze": 1.5,
     "sep_verb": 1.5,
     "grammar_form": 1.5,
+    "contrast": 1.5,
     "article": 1.2,
     "en_to_de": 1.0,
     "mcq_en_to_de": 1.0,

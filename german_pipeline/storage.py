@@ -847,7 +847,7 @@ def fetch_vocab_by_ids(
     """Return full ``vocab_items`` rows for the given *ids*.
 
     Returns dicts with keys: ``id``, ``de``, ``de_mit_artikel``, ``en``,
-    ``af``, ``notes``, ``source``.  Order is not guaranteed — callers
+    ``af``, ``notes``, ``source``, ``word_type``.  Order is not guaranteed — callers
     should build a ``{id: row}`` lookup dict when they need random access.
 
     Returns an empty list immediately when *ids* is empty.
@@ -856,7 +856,7 @@ def fetch_vocab_by_ids(
         return []
     placeholders = ", ".join("?" * len(ids))
     sql = (
-        f"SELECT id, de, de_mit_artikel, en, af, notes, source "
+        f"SELECT id, de, de_mit_artikel, en, af, notes, source, word_type "
         f"FROM vocab_items WHERE id IN ({placeholders})"
     )
     old_factory = con.row_factory
@@ -1149,7 +1149,7 @@ def select_practice_items(
     sql = (
         "WITH agg AS ( "
         "    SELECT "
-        "        v.id, v.de, v.de_mit_artikel, v.en, v.notes, v.source, "
+        "        v.id, v.de, v.de_mit_artikel, v.en, v.notes, v.source, v.word_type, "
         "        COALESCE(AVG(a.is_correct), 0.0)                            AS acc, "
         "        COUNT(a.id)                                                  AS attempts_window, "
         "        COALESCE(SUM(CASE WHEN a.error_tags LIKE '%near_miss%' "
@@ -1219,6 +1219,7 @@ def select_practice_items(
             "en":             row["en"],
             "notes":          row["notes"],
             "source":         row["source"],
+            "word_type":      row["word_type"],   # contrast cards (#45)
             "due":            due_map[row["id"]],
         }
         for row in rows

@@ -1,0 +1,126 @@
+/* AI tutor (issue #45). Uses the tokens of ../styles.css.
+ *
+ * Corrections are suggestions, not marks: no red, no crosses. The learner's
+ * words are shown muted, the more natural form in the accent colour.
+ */
+
+.tutor-intro h1 { font: 600 28px/1.2 var(--serif); margin: 4px 0 6px; }
+.tutor-intro p { color: var(--ink-2); margin: 0 0 16px; }
+.label { display: block; font-size: 14px; font-weight: 600; color: var(--ink-2); margin: 0 0 8px; }
+
+.topics { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 0; border: 0; }
+.topics legend { padding: 0; }
+.topic {
+  position: relative; display: inline-flex; align-items: center;
+  min-height: 40px; padding: 6px 14px; border-radius: 999px;
+  border: 1.5px solid var(--line-2); background: var(--bg); color: var(--ink-2);
+  font-size: 15px; cursor: pointer;
+}
+.topic input { position: absolute; opacity: 0; pointer-events: none; }
+.topic:has(input:checked) { border-color: var(--sep); background: var(--sep-bg); color: var(--ink); font-weight: 600; }
+.topic:has(input:focus-visible) { outline: 2px solid var(--sep); outline-offset: 2px; }
+.own-topic {
+  width: 100%; min-height: 46px; padding: 10px 14px; border-radius: 12px;
+  border: 1.5px solid var(--line-2); background: var(--bg); color: var(--ink); font-size: 16px;
+}
+.own-topic:focus { outline: none; border-color: var(--sep); }
+.fine { font-size: 13px; color: var(--ink-3); margin: 12px 0 0; }
+
+/* ───────────── Words in play ───────────── */
+.words { margin: 0 0 12px; padding: 12px 14px; }
+.words-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0 0 8px; }
+.words-head b { font: 600 17px var(--serif); }
+.words-head span { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.word-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.word-chip {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 4px 10px; border-radius: 999px; background: var(--bg-2);
+  font-size: 15px; color: var(--ink);
+}
+.word-chip small { color: var(--ink-3); font-size: 12px; }
+.word-chip.used { background: var(--good-bg); }
+.word-chip .tick { color: var(--good); font-weight: 700; }
+
+/* ───────────── Chat ───────────── */
+.chat { display: flex; flex-direction: column; gap: 10px; margin: 0 0 12px; }
+.msg { max-width: 88%; display: flex; flex-direction: column; gap: 4px; }
+.msg.tutor { align-self: flex-start; }
+.msg.learner { align-self: flex-end; align-items: flex-end; }
+.bubble {
+  padding: 10px 14px; border-radius: 18px;
+  font: 400 18px/1.45 var(--serif); overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.msg.tutor .bubble { background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 6px; box-shadow: var(--shadow); }
+.msg.learner .bubble { background: var(--sep-bg); border: 1px solid color-mix(in srgb, var(--sep) 30%, transparent); border-bottom-right-radius: 6px; }
+.en-toggle {
+  align-self: flex-start; border: 0; background: none; padding: 2px 4px; min-height: 32px;
+  font-size: 13px; color: var(--ink-3); cursor: pointer; text-decoration: underline dotted;
+}
+.en-text { font-size: 14px; color: var(--ink-3); margin: 0 4px; }
+.typing .bubble { color: var(--ink-3); font-family: var(--sans); font-size: 15px; }
+.dots span { display: inline-block; animation: blink 1.2s infinite both; }
+.dots span:nth-child(2) { animation-delay: .2s; }
+.dots span:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dots span { animation: none; opacity: .7; } }
+
+/* A more natural way to say it. */
+.natural {
+  width: 100%; margin: 2px 0 0; padding: 8px 12px; border-radius: 12px;
+  background: var(--bg-2); font-size: 14px; color: var(--ink-2); text-align: left;
+}
+.natural p { margin: 0; }
+.natural p + p { margin-top: 6px; }
+.natural .head { font-weight: 600; color: var(--ink-2); }
+.pair { font: 400 17px/1.4 var(--serif); }
+.pair .was { color: var(--ink-3); }
+.pair .now { color: var(--sep); font-weight: 600; }
+.pair .arrow { color: var(--ink-3); margin: 0 .3em; }
+.why { color: var(--ink-3); }
+
+/* ───────────── Composer ───────────── */
+.composer {
+  position: sticky; bottom: 0; z-index: 5;
+  margin: 0 -2px; padding: 10px 2px calc(10px + env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, transparent, var(--bg) 14px);
+}
+.composer-box { display: grid; gap: 8px; padding: 10px; border-radius: 16px; background: var(--card); border: 1px solid var(--line-2); box-shadow: var(--shadow-lg); }
+.composer textarea {
+  width: 100%; min-height: 52px; max-height: 30vh; resize: none;
+  padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line-2);
+  background: var(--bg); color: var(--ink); font: 400 18px/1.4 var(--serif);
+}
+.composer textarea:focus { outline: none; border-color: var(--sep); }
+.composer-row { display: flex; align-items: center; gap: 8px; }
+.composer-row .keys { flex: 1; }
+.composer-row .btn.primary { min-width: 96px; }
+.left { font-size: 13px; color: var(--ink-3); margin: 0; display: flex; justify-content: space-between; gap: 8px; }
+.left .btn { min-height: 32px; padding: 2px 10px; font-size: 14px; }
+.composer .error { margin: 0; }
+
+/* ───────────── Summary ───────────── */
+.sum h1 { font: 600 26px/1.2 var(--serif); margin: 0 0 6px; }
+.sum h2 { font: 600 19px var(--serif); margin: 18px 0 8px; }
+.sum p { margin: 0 0 8px; }
+.corr-list { display: grid; gap: 8px; margin: 0 0 14px; padding: 0; list-style: none; }
+.corr {
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: start;
+  padding: 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--bg); cursor: pointer;
+}
+.corr:has(input:checked) { border-color: var(--sep); }
+.corr input { width: 22px; height: 22px; margin: 3px 0 0; accent-color: var(--sep); }
+.corr .ctx { grid-column: 2; font-size: 14px; color: var(--ink-3); margin: 0; }
+.corr .ctx i { font-style: normal; color: var(--ink-2); }
+.corr.saved { cursor: default; opacity: .85; }
+.saved-tag { font-size: 13px; color: var(--good); font-weight: 600; }
+.done-line {
+  margin: 12px 0; padding: 10px 12px; border-radius: 10px;
+  background: var(--good-bg); color: var(--ink); font-size: 15px;
+}
+
+/* Top row (same as the Reader's). */
+.read-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 12px;
+}
+.read-top .btn { min-height: 44px; }

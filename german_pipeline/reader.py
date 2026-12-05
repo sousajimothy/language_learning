@@ -743,14 +743,16 @@ def build_lexicon(items: Iterable[dict]) -> Lexicon:
 
 
 def load_items(con: sqlite3.Connection) -> list[dict]:
-    """Vocab items with their review box (grammar exercises left out)."""
+    """Vocab items with their review box (grammar exercises and contrast
+    cards, issue #45, left out: they are not words)."""
     cols = {row[1] for row in con.execute("PRAGMA table_info(vocab_items)")}
     plural = "v.plural" if "plural" in cols else "NULL"
     rows = con.execute(
         "SELECT v.id, v.de, v.de_mit_artikel, v.en, v.notes, v.word_type, "
         f"{plural}, r.box, r.due_date "
         "FROM vocab_items v LEFT JOIN review_state r ON r.vocab_id = v.id "
-        "WHERE v.source IS NULL OR v.source NOT LIKE 'explainer:%' "
+        "WHERE (v.source IS NULL OR v.source NOT LIKE 'explainer:%') "
+        "AND COALESCE(v.word_type, '') <> 'correction' "
         "ORDER BY v.id"
     ).fetchall()
     keys = ("id", "de", "de_mit_artikel", "en", "notes", "word_type", "plural", "box", "due_date")

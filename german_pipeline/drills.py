@@ -52,6 +52,13 @@ Drill types
     for every other item are unchanged; exercise rows are never used as MCQ
     distractors.
 
+``"contrast"``
+    Contrast card from a correction (issue #45, :mod:`german_pipeline.contrast`):
+    the corrected sentence with a gap for the natural form and the learner's
+    form as the hint (``instead of “habe”``); the answer is the natural form.
+    Like a grammar exercise, a contrast row gets only this drill and is never
+    used as an MCQ distractor.
+
 ``"mcq_en_to_de"``
     Prompt: "Which German matches: {en}?" with four labelled options (A–D).
     Answer: user selects A/B/C/D (or 1/2/3/4); graded in cli.py.
@@ -81,7 +88,7 @@ from __future__ import annotations
 import random
 import re
 
-from german_pipeline import explainers, sep_verbs
+from german_pipeline import contrast, explainers, sep_verbs
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -405,6 +412,7 @@ def _select_mcq_distractors(
         it for it in pool_items
         if it.get("id") != target_id and _german_display(it) != target_disp
         and not explainers.is_exercise_item(it)        # grammar exercises (#42)
+        and not contrast.is_contrast_item(it)          # contrast cards (#45)
     ]
 
     def _score(it: dict) -> int:
@@ -519,6 +527,10 @@ def pick_drill(item: dict) -> tuple[str, str, str]:
     grammar = explainers.make_drill(item)
     if grammar is not None and grammar[0] == explainers.FORM:
         return grammar[0], grammar[1], grammar[2]
+    # Contrast card (issue #45): its own typed drill only.
+    card = contrast.make_drill(item)
+    if card is not None:
+        return card[0], card[1], card[2]
 
     # Pre-compute cloze once (may be None if item is ineligible)
     cloze_data: tuple[str, str] | None = _make_cloze(item)
@@ -557,13 +569,13 @@ MODE_ALLOWED_TYPES: dict[str, set[str] | None] = {
     "mixed":     None,
     "translate": {"en_to_de"},
     "articles":  {"article", "mcq_article"},
-    "cloze":     {"cloze", "sep_verb", "grammar_form"},
+    "cloze":     {"cloze", "sep_verb", "grammar_form", "contrast"},
     "mcq":       {"mcq_en_to_de", "mcq_article", "grammar_choice"},
 }
 
 #: Every drill type :func:`pick_drill_with_pool` can return.
 DRILL_TYPES: tuple[str, ...] = ("en_to_de", "article", "cloze", "sep_verb",
-                                "grammar_form", "grammar_choice",
+                                "grammar_form", "grammar_choice", "contrast",
                                 "mcq_en_to_de", "mcq_article")
 
 #: Drill types answered by choosing one of ``choices`` (graded by equality).
@@ -599,6 +611,8 @@ def gold_answer(item: dict, drill_type: str) -> str | None:
         return made[1] if made else None
     if drill_type in explainers.DRILL_TYPES:
         return explainers.gold_answer(item, drill_type)
+    if drill_type == contrast.DRILL_TYPE:
+        return contrast.gold_answer(item)
     raise ValueError(f"unknown drill type {drill_type!r}")
 
 
@@ -656,6 +670,12 @@ def pick_drill_with_pool(
         if allowed_types is not None and grammar[0] not in allowed_types:
             return None
         return grammar
+    # ── Contrast card (issue #45): only its own drill, no rng used ────────
+    card = contrast.make_drill(item)
+    if card is not None:
+        if allowed_types is not None and card[0] not in allowed_types:
+            return None
+        return card
 
     de_mit = (item.get("de_mit_artikel") or item.get("de") or "").strip()
     en     = (item.get("en") or "").strip()
