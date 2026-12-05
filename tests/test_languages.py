@@ -69,7 +69,7 @@ FR_IDS = {vid for vid, *_ in FR}
 def test_new_db_has_language_column_defaulting_to_german():
     con = storage.connect(":memory:")
     storage.init_db(con)
-    assert storage.schema_version(con) == storage.SCHEMA_VERSION == 6
+    assert storage.schema_version(con) == storage.SCHEMA_VERSION >= 6
     assert storage.has_language_column(con)
     con.execute("INSERT INTO vocab_items (de, en) VALUES ('Hund', 'dog')")
     assert con.execute("SELECT language FROM vocab_items").fetchone()[0] == "de"
@@ -96,13 +96,13 @@ def test_v6_migration_backfills_german_and_keeps_counts(tmp_path):
 
     con = storage.connect(path)
     storage.init_db(con)
-    assert storage.schema_version(con) == 6
+    assert storage.schema_version(con) == storage.SCHEMA_VERSION
     assert {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables} == before
     assert con.execute("SELECT * FROM review_state").fetchall() == state_before
     assert {r[0] for r in con.execute("SELECT language FROM vocab_items")} == {"de"}
     assert con.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_vocab_language'").fetchone()
     storage.init_db(con)                                   # idempotent
-    assert storage.schema_version(con) == 6
+    assert storage.schema_version(con) == storage.SCHEMA_VERSION
 
 
 def test_filter_without_language_column_is_unchanged():
