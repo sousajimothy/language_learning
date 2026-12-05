@@ -559,6 +559,10 @@ def verb_forms(infinitive: str) -> VerbForms:
     if prefix in INSEPARABLE or prefix in TWO_WAY:
         fin, _nonfin, insep_parts = _simple_verb(base, no_ge=True)
         forms |= {prefix + f for f in fin}
+        if sep_prefix is None:
+            # The finite forms of an inseparable verb, for when it is the base of a
+            # separable one: "beibehalten" → "Ich behalte … bei" (issue #92).
+            split_finite = frozenset(prefix + f for f in fin)
         parts += [prefix + p for p in insep_parts]
         # Two-way verbs are mostly inseparable (überprüft, unterhalten): that participle is the main one.
         main = prefix + insep_parts[0]

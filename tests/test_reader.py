@@ -163,6 +163,10 @@ def test_verb_forms_regular_strong_and_prefixed():
     assert reader.verb_forms("beantworten").participle == "beantwortet"
     assert reader.verb_forms("kritisieren").participle == "kritisiert"
     assert reader.verb_forms("arbeiten").participle == "gearbeitet"
+    # A separable verb on an inseparable base splits too (issue #92).
+    bei = reader.verb_forms("beibehalten")
+    assert {"beibehalten", "beizubehalten", "beibehält"} <= bei.forms
+    assert bei.prefix == "bei" and {"behalte", "behält", "behielt"} <= bei.finite
     assert {"sammle", "sammelt"} <= reader.verb_forms("sammeln").forms
     an = reader.verb_forms("anfangen")
     assert {"anfängt", "anfing", "angefangen"} <= an.forms and {"fängt", "fing"} <= an.finite

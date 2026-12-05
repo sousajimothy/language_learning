@@ -54,7 +54,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Iterable, Optional, Sequence
 
-from german_pipeline import chat_import, contrast, reader, srs
+from german_pipeline import chat_import, contrast, phrases, reader, srs
 
 log = logging.getLogger(__name__)
 
@@ -232,21 +232,10 @@ def _words(s: str) -> str:
     return " ".join(re.findall(r"[\w']+", (s or "").replace("’", "'").casefold()))
 
 
-def used_ids(con_or_items, targets: Sequence[Target], text: str) -> list[int]:
-    """vocab_ids of *targets* used in *text*: inflected and split forms (the
-    Reader's matching), lower-case nouns too (people type that way on a
-    phone), and multi-word phrases written out in full.
-
-    *con_or_items*: a connection, or the target items as ``reader.load_items``
-    returns them (tests)."""
-    if not text.strip() or not targets:
-        return []
-    ids = {t.vocab_id for t in targets}
-    if isinstance(con_or_items, sqlite3.Connection):
-        items = [it for it in reader.load_items(con_or_items) if it["id"] in ids]
-    else:
-        items = [it for it in con_or_items if it["id"] in ids]
-    lex = reader.build_lexicon(items)
+def _matched(lex: "reader.Lexicon", text: str) -> set[int]:
+    """vocab_ids of *lex* found in *text*: the Reader's matching (inflected
+    and split forms), and lower-case nouns too (people type that way on a
+    phone)."""
     tokens, _ = reader.tokenize(text)
     reader.analyse_tokens(tokens, lex)
     found = set()
@@ -258,10 +247,36 @@ def used_ids(con_or_items, targets: Sequence[Target], text: str) -> list[int]:
             vid = reader.match_word(t.text[:1].upper() + t.text[1:], lex, start=True)
         if vid is not None:
             found.add(vid)
+    return found
+
+
+def used_ids(con_or_items, targets: Sequence[Target], text: str) -> list[int]:
+    """vocab_ids of *targets* used in *text*: inflected and split forms (the
+    Reader's matching), lower-case nouns too (people type that way on a
+    phone), and multi-word phrases: written out in full, or with all their
+    required words in one sentence, in any form and order
+    (:func:`phrases.phrase_used`: "den Rhythmus beizubehalten", "ich behalte
+    den Rhythmus bei" for "Den Rhythmus beibehalten").
+
+    *con_or_items*: a connection, or the target items as ``reader.load_items``
+    returns them (tests)."""
+    if not text.strip() or not targets:
+        return []
+    ids = {t.vocab_id for t in targets}
+    if isinstance(con_or_items, sqlite3.Connection):
+        items = [it for it in reader.load_items(con_or_items) if it["id"] in ids]
+    else:
+        items = [it for it in con_or_items if it["id"] in ids]
+    found = _matched(reader.build_lexicon(items), text)
     said = f" {_words(text)} "
     for it in items:
+        if it["id"] in found:
+            continue
         phrase = _words(chat_import.term_key(_display(it)))
         if " " in phrase and f" {phrase} " in said:
+            found.add(it["id"])
+            continue
+        if phrases.phrase_used(_display(it), text):
             found.add(it["id"])
     return [t.vocab_id for t in targets if t.vocab_id in found]
 
