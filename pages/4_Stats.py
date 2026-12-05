@@ -156,18 +156,13 @@ elif source_choice == "All sources":
 else:
     source, source_prefix, pipeline_only = source_choice, None, False
 
-if source is not None:
-    src_frag = "AND v.source = ?"
-    src_params: tuple = (source,)
-elif source_prefix is not None:
-    src_frag = "AND v.source LIKE ?"
-    src_params = (source_prefix + "%",)
-elif pipeline_only:
-    src_frag = "AND v.source LIKE 'pipeline:%'"
-    src_params = ()
-else:
-    src_frag = ""
-    src_params = ()
+# German items only (#100); the language switch comes with #103.
+con = open_db(db_path)
+try:
+    _where, src_params, _ = storage.vocab_filter(con, source, source_prefix, pipeline_only)
+finally:
+    con.close()
+src_frag = f"AND {_where}"
 
 # ---------------------------------------------------------------------------
 # Summary stats
@@ -558,16 +553,8 @@ col_donut, col_hard = st.columns(2, gap="large")
 with col_donut:
     con = open_db(db_path)
     try:
-        if source is not None:
-            v_frag, v_params = "WHERE source = ?", (source,)
-        elif source_prefix is not None:
-            v_frag, v_params = "WHERE source LIKE ?", (source_prefix + "%",)
-        elif pipeline_only:
-            v_frag, v_params = "WHERE source LIKE 'pipeline:%'", ()
-        else:
-            v_frag, v_params = "", ()
-
-        total     = (con.execute(f"SELECT COUNT(*) FROM vocab_items {v_frag}", v_params).fetchone() or [0])[0]
+        total     = (con.execute(f"SELECT COUNT(*) FROM vocab_items v WHERE {_where}",
+                                 src_params).fetchone() or [0])[0]
         practiced = (con.execute(
             "SELECT COUNT(DISTINCT a.vocab_id) FROM attempts a "
             "JOIN vocab_items v ON v.id = a.vocab_id "

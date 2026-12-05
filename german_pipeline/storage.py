@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS vocab_items (
     created_at      TEXT,
     source          TEXT,
     plural          TEXT,
-    enriched_at     TEXT
+    enriched_at     TEXT,
+    language        TEXT NOT NULL DEFAULT 'de'   -- 'de' / 'fr' (schema v6, #100)
 );
 """
 
@@ -222,7 +223,11 @@ _ALL_DDL = [
 
 #: Schema version stored in ``PRAGMA user_version``.  Bump it and add a step
 #: to ``_migrate`` when existing DBs need data changes, not just new tables.
-SCHEMA_VERSION: int = 5
+SCHEMA_VERSION: int = 6
+
+#: Language of every row written without one, and the language that queries
+#: filter on when the caller does not say (``docs/LANGUAGES.md``, #100).
+DEFAULT_LANGUAGE: str = "de"
 
 #: Seconds a connection waits for a lock held by another process before
 #: "database is locked".  On the Pi the API (phone) and Streamlit (admin)
@@ -266,6 +271,11 @@ def schema_version(con: sqlite3.Connection) -> int:
 def _migrate(con: sqlite3.Connection) -> None:
     """Bring an existing DB up to ``SCHEMA_VERSION`` (tables already exist)."""
     version = schema_version(con)
+    # v6 (#100): every word has a language.  Added before the older steps,
+    # whose backfills already query by language.  Existing rows get 'de'
+    # from the column default.
+    _add_column_if_missing(con, "vocab_items", "language",
+                           f"TEXT NOT NULL DEFAULT '{DEFAULT_LANGUAGE}'")
     if version < 1:
         # v1 (#29): seed the review schedule from past attempts, unless rows
         # are already there (never overwrite live schedule data).
@@ -300,6 +310,10 @@ def _migrate(con: sqlite3.Connection) -> None:
         from german_pipeline import sessions   # sessions -> storage
         sessions.backfill(con)
         version = 5
+    if version < 6:
+        # v6 (#100): the language column (added above) and its index.
+        con.execute("CREATE INDEX IF NOT EXISTS idx_vocab_language ON vocab_items(language)")
+        version = 6
     con.execute(f"PRAGMA user_version = {int(version)}")
 
 
@@ -374,6 +388,7 @@ def _build_source_filter(
     source: Optional[str],
     source_prefix: Optional[str],
     default_pipeline_only: bool = True,
+    language: Optional[str] = None,
 ) -> tuple[str, tuple, str]:
     """Return ``(where_fragment, extra_params, display_label)``.
 
@@ -382,6 +397,11 @@ def _build_source_filter(
     a (possibly empty) tuple of bind values.  *display_label* is a
     human-readable description for CLI output.
 
+    With *language* (e.g. ``'de'``) the fragment also requires
+    ``v.language = ?``; ``None`` leaves the language open.  Queries on a
+    connection should go through :func:`vocab_filter`, which drops the
+    language on a DB that has no language column yet.
+
     Raises ``ValueError`` if both *source* and *source_prefix* are given.
     """
     if source is not None and source_prefix is not None:
@@ -389,12 +409,39 @@ def _build_source_filter(
             "Provide at most one of 'source' or 'source_prefix', not both."
         )
     if source is not None:
-        return "v.source = ?", (source,), source
-    if source_prefix is not None:
-        return "v.source LIKE ?", (source_prefix + "%",), f"{source_prefix}*"
-    if default_pipeline_only:
-        return "v.source LIKE 'pipeline:%'", (), "pipeline:* (default)"
-    return "1=1", (), "(all sources)"
+        frag, params, label = "v.source = ?", (source,), source
+    elif source_prefix is not None:
+        frag, params, label = "v.source LIKE ?", (source_prefix + "%",), f"{source_prefix}*"
+    elif default_pipeline_only:
+        frag, params, label = "v.source LIKE 'pipeline:%'", (), "pipeline:* (default)"
+    else:
+        frag, params, label = "1=1", (), "(all sources)"
+    if language is not None:
+        frag, params = f"{frag} AND v.language = ?", params + (language,)
+    return frag, params, label
+
+
+def has_language_column(con: sqlite3.Connection) -> bool:
+    """True once ``vocab_items`` has the v6 ``language`` column."""
+    return "language" in {row[1] for row in con.execute("PRAGMA table_info(vocab_items)")}
+
+
+def vocab_filter(
+    con: sqlite3.Connection,
+    source: Optional[str] = None,
+    source_prefix: Optional[str] = None,
+    default_pipeline_only: bool = True,
+    language: Optional[str] = DEFAULT_LANGUAGE,
+) -> tuple[str, tuple, str]:
+    """:func:`_build_source_filter` for the practice language (#100).
+
+    *language* defaults to German; ``None`` means every language.  On a DB
+    without the language column (not migrated to v6 yet) every row is
+    German, so the language is left out of the filter.
+    """
+    if language is not None and not has_language_column(con):
+        language = None
+    return _build_source_filter(source, source_prefix, default_pipeline_only, language)
 
 
 def count_vocab_for_source(con: sqlite3.Connection, source: str) -> int:
@@ -521,6 +568,7 @@ def query_stats(
     source: Optional[str] = None,
     source_prefix: Optional[str] = None,
     default_pipeline_only: bool = True,
+    language: Optional[str] = DEFAULT_LANGUAGE,
 ) -> dict:
     """Return health metrics for the given practice window.
 
@@ -545,8 +593,8 @@ def query_stats(
     * ``avg_latency_ms``  — mean latency of correct answers with a known
       (> 0) latency, or ``None`` if there are none
     """
-    frag, src_params, label = _build_source_filter(
-        source, source_prefix, default_pipeline_only
+    frag, src_params, label = vocab_filter(
+        con, source, source_prefix, default_pipeline_only, language
     )
     sql = (
         "SELECT "
@@ -594,6 +642,7 @@ def query_focus_metrics(
     source: Optional[str] = None,
     source_prefix: Optional[str] = None,
     default_pipeline_only: bool = True,
+    language: Optional[str] = DEFAULT_LANGUAGE,
 ) -> dict:
     """Return metrics used by the ``focus`` heuristic for the given window.
 
@@ -609,8 +658,8 @@ def query_focus_metrics(
     * ``article_wrong``      — article attempts that were wrong AND tagged ``'article'``
     * ``article_error_rate`` — ``article_wrong / article_attempts`` (0.0 if none)
     """
-    frag, src_params, _ = _build_source_filter(
-        source, source_prefix, default_pipeline_only
+    frag, src_params, _ = vocab_filter(
+        con, source, source_prefix, default_pipeline_only, language
     )
     sql = (
         "SELECT "
@@ -661,6 +710,7 @@ def query_worst_items(
     source: Optional[str] = None,
     source_prefix: Optional[str] = None,
     default_pipeline_only: bool = True,
+    language: Optional[str] = DEFAULT_LANGUAGE,
     min_attempts: int = 0,
 ) -> list[dict]:
     """Return up to *n* worst-performing vocab items in the time window.
@@ -678,8 +728,8 @@ def query_worst_items(
     Each dict has keys: ``id``, ``de_display``, ``en``, ``acc_window``,
     ``attempts_window``, ``near_miss_window``, ``last_seen``.
     """
-    frag, src_params, _ = _build_source_filter(
-        source, source_prefix, default_pipeline_only
+    frag, src_params, _ = vocab_filter(
+        con, source, source_prefix, default_pipeline_only, language
     )
     sql = (
         "SELECT "
@@ -723,6 +773,7 @@ def query_most_missed_alltime(
     source: Optional[str] = None,
     source_prefix: Optional[str] = None,
     default_pipeline_only: bool = False,
+    language: Optional[str] = DEFAULT_LANGUAGE,
 ) -> list[dict]:
     """Return the *top_n* most-missed items across all time.
 
@@ -738,8 +789,8 @@ def query_most_missed_alltime(
     Each dict has keys: ``id``, ``de_display``, ``miss_count``,
     ``total_attempts``, ``acc_alltime``.
     """
-    frag, src_params, _ = _build_source_filter(
-        source, source_prefix, default_pipeline_only
+    frag, src_params, _ = vocab_filter(
+        con, source, source_prefix, default_pipeline_only, language
     )
     sql = (
         "SELECT "
@@ -775,6 +826,7 @@ def query_review_schedule(
     source: Optional[str] = None,
     source_prefix: Optional[str] = None,
     default_pipeline_only: bool = False,
+    language: Optional[str] = DEFAULT_LANGUAGE,
 ) -> Optional[dict]:
     """Review-schedule summary from ``review_state`` (issue #31).
 
@@ -801,7 +853,9 @@ def query_review_schedule(
     ).fetchone():
         return None
     today = today or srs.today()
-    frag, params, _ = _build_source_filter(source, source_prefix, default_pipeline_only)
+    frag, params, _ = vocab_filter(
+        con, source, source_prefix, default_pipeline_only, language
+    )
     rows = con.execute(
         "SELECT r.box, r.due_date FROM vocab_items v "
         f"LEFT JOIN review_state r ON r.vocab_id = v.id WHERE {frag}",
@@ -874,6 +928,7 @@ def fetch_vocab_items_all(
     source: Optional[str] = None,
     source_prefix: Optional[str] = None,
     default_pipeline_only: bool = True,
+    language: Optional[str] = DEFAULT_LANGUAGE,
     limit: Optional[int] = None,
 ) -> list[dict]:
     """Return all vocab items matching the source filter, ordered by ``id``.
@@ -885,8 +940,8 @@ def fetch_vocab_items_all(
     Each dict has keys: ``id``, ``de``, ``de_mit_artikel``, ``en``, ``af``,
     ``notes``, ``source``.
     """
-    frag, src_params, _ = _build_source_filter(
-        source, source_prefix, default_pipeline_only
+    frag, src_params, _ = vocab_filter(
+        con, source, source_prefix, default_pipeline_only, language
     )
     sql = (
         f"SELECT v.id, v.de, v.de_mit_artikel, v.en, v.af, v.notes, v.source "
@@ -1022,6 +1077,7 @@ def select_practice_items(
     seed: Optional[int] = None,
     due_first: bool = True,
     today: Optional[date] = None,
+    language: Optional[str] = DEFAULT_LANGUAGE,
 ) -> list[dict]:
     """Return up to *n* vocab items ranked for adaptive practice.
 
@@ -1081,6 +1137,8 @@ def select_practice_items(
         Put due items first.  ``False`` gives the pure weakness ranking.
     today:
         Schedule day used to decide what is due (tests pass a fixed date).
+    language:
+        Only items in this language (default German, ``None``: all).
 
     Returns
     -------
@@ -1091,23 +1149,10 @@ def select_practice_items(
         may be fewer if the filtered table has fewer rows.
     """
     # ── Build WHERE clause ────────────────────────────────────────────────
-    if source is not None and source_prefix is not None:
-        raise ValueError(
-            "Provide at most one of 'source' or 'source_prefix', not both."
-        )
-
-    if source is not None:
-        where  = "WHERE v.source = ?"
-        params: tuple = (source,)
-    elif source_prefix is not None:
-        where  = "WHERE v.source LIKE ?"
-        params = (source_prefix + "%",)
-    elif default_pipeline_only:
-        where  = "WHERE v.source LIKE 'pipeline:%'"
-        params = ()
-    else:
-        where  = ""
-        params = ()
+    frag, params, _ = vocab_filter(con, source, source_prefix, default_pipeline_only, language)
+    where = f"WHERE {frag}"
+    # The noun check below reads German notes and articles (#100).
+    lang_col = "v.language" if has_language_column(con) else f"'{DEFAULT_LANGUAGE}'"
 
     # ── Python-computed cutoff (avoids SQLite datetime() format mismatch) ─
     # SQLite's datetime('now', '-N days') uses a space separator while our
@@ -1150,6 +1195,7 @@ def select_practice_items(
         "WITH agg AS ( "
         "    SELECT "
         "        v.id, v.de, v.de_mit_artikel, v.en, v.notes, v.source, v.word_type, "
+        f"        {lang_col}                                                   AS language, "
         "        COALESCE(AVG(a.is_correct), 0.0)                            AS acc, "
         "        COUNT(a.id)                                                  AS attempts_window, "
         "        COALESCE(SUM(CASE WHEN a.error_tags LIKE '%near_miss%' "
@@ -1179,8 +1225,9 @@ def select_practice_items(
         "               THEN (near_miss_window * 1.0 / attempts_window) "
         f"                    * {_NEAR_MISS_BOOST} "
         "               ELSE 0.0 END "
-        # article-error boost: rate over article-drill attempts only, nouns only
-        "        + CASE WHEN ( "
+        # article-error boost: rate over article-drill attempts only, German
+        # nouns only (the check reads German notes and articles)
+        "        + CASE WHEN language = 'de' AND ( "
         "                  notes LIKE '%Substantiv%' "
         "                  OR TRIM(de_mit_artikel) LIKE 'der %' "
         "                  OR TRIM(de_mit_artikel) LIKE 'die %' "

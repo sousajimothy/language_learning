@@ -82,6 +82,9 @@ from german_pipeline.sep_verbs import ALL_PREFIXES, INSEPARABLE, SEPARABLE, TWO_
 SOURCE = "pipeline:reader"
 #: ``examples.style_tag`` of the sentence a word was saved with.
 EXAMPLE_STYLE = "reader"
+#: ``vocab_items.language`` the Reader reads and saves (German; French
+#: comes with #115).
+LANGUAGE = "de"
 
 MAX_TEXT = 20_000
 MAX_WORD = 60
@@ -746,18 +749,20 @@ def build_lexicon(items: Iterable[dict]) -> Lexicon:
     return lex
 
 
-def load_items(con: sqlite3.Connection) -> list[dict]:
-    """Vocab items with their review box (grammar exercises and contrast
-    cards, issue #45, left out: they are not words)."""
+def load_items(con: sqlite3.Connection, language: str = LANGUAGE) -> list[dict]:
+    """Vocab items in *language* with their review box (grammar exercises
+    and contrast cards, issue #45, left out: they are not words)."""
     cols = {row[1] for row in con.execute("PRAGMA table_info(vocab_items)")}
     plural = "v.plural" if "plural" in cols else "NULL"
+    lang = "AND v.language = ? " if "language" in cols else ""
     rows = con.execute(
         "SELECT v.id, v.de, v.de_mit_artikel, v.en, v.notes, v.word_type, "
         f"{plural}, r.box, r.due_date "
         "FROM vocab_items v LEFT JOIN review_state r ON r.vocab_id = v.id "
         "WHERE (v.source IS NULL OR v.source NOT LIKE 'explainer:%') "
         "AND COALESCE(v.word_type, '') <> 'correction' "
-        "ORDER BY v.id"
+        f"{lang}ORDER BY v.id",
+        (language,) if lang else (),
     ).fetchall()
     keys = ("id", "de", "de_mit_artikel", "en", "notes", "word_type", "plural", "box", "due_date")
     return [dict(zip(keys, r)) for r in rows]
@@ -1211,11 +1216,12 @@ def save(con: sqlite3.Connection, word: str, sentence: str = "", *,
     enriched = [{"deutsch": ai["lemma"], "deutsch_mit_artikel": ai["deutsch_mit_artikel"],
                  "englisch": ai["englisch"], "afrikaans": ai["afrikaans"], "hinweise": ai["hinweise"]}]
     rows = chat_import.build_rows(approved, enriched)
-    ingest_export.upsert_vocab_items(con, rows, SOURCE)          # commits
+    ingest_export.upsert_vocab_items(con, rows, SOURCE, LANGUAGE)          # commits
     row = rows[0]
     found = con.execute(
-        "SELECT id FROM vocab_items WHERE de_mit_artikel = ? AND en = ? ORDER BY id DESC LIMIT 1",
-        (row["de_mit_artikel"], row["en"]),
+        "SELECT id FROM vocab_items WHERE de_mit_artikel = ? AND en = ? AND language = ? "
+        "ORDER BY id DESC LIMIT 1",
+        (row["de_mit_artikel"], row["en"], LANGUAGE),
     ).fetchone()
     if found is None:                                             # pragma: no cover - upsert always writes
         raise RuntimeError("The word was not saved.")

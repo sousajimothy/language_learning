@@ -115,7 +115,9 @@ class Delta:
 def _sessions(con: sqlite3.Connection, source: Optional[str], source_prefix: Optional[str],
               extra_where: str = "", params: tuple = ()) -> list[SessionStats]:
     """Sessions (oldest first) over the answers that match the source filter."""
-    frag, fparams, _ = storage._build_source_filter(source, source_prefix, False)
+    # Sessions compare German practice for now (#100); #102 decides how a
+    # session that mixes languages counts.
+    frag, fparams, _ = storage.vocab_filter(con, source, source_prefix, False)
     rows = con.execute(
         "SELECT a.session_id, COUNT(*), SUM(a.is_correct), MIN(a.ts), MIN(a.id) "
         "FROM attempts a JOIN vocab_items v ON v.id = a.vocab_id "
