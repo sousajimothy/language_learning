@@ -32,6 +32,9 @@ Endpoints (JSON):
   it crossed a level threshold, and ``goal``: progress towards today's goal,
   ``just_met`` when this answer met it and ``freeze_earned`` when that
   earned a streak freeze.
+* ``GET  /languages`` — the languages the app teaches (issue #101): name,
+  label, on-screen accent keys, greetings and the phone app's wording, from
+  ``german_pipeline.languages``.
 * ``GET  /sessions/{id}`` — a practice session's accuracy and the change
   since the previous session with at least 3 answers (issue #17,
   ``sessions.delta``).  The client sends the same ``session_id`` with each
@@ -109,8 +112,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from german_pipeline import (contrast, daily, drills, explainers, goals, grade, reader, sep_verbs,
-                             sessions, srs, storage, streak, tutor, word_tree_progress, xp)
+from german_pipeline import (contrast, daily, drills, explainers, goals, grade, languages, reader,
+                             sep_verbs, sessions, srs, storage, streak, tutor, word_tree_progress,
+                             xp)
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -333,6 +337,17 @@ class SessionOut(BaseModel):
     points: Optional[int] = Field(None, description="Change in percentage points.")
     direction: Optional[Literal["up", "down", "same"]] = None
     label: Optional[str] = Field(None, description="e.g. '▲ +12%  (was 68%)' or '(no prior session)'.")
+
+
+class LanguageInfo(BaseModel):
+    """One language the app teaches (issue #101, ``languages.Profile.public``)."""
+    code: str = Field(description="'de', 'fr' (vocab_items.language).")
+    name: str = Field(description="English name, e.g. 'German'.")
+    native_name: str
+    label: str = Field(description="Short label, e.g. 'DE'.")
+    accent_keys: list[str] = Field(description="On-screen keys under typed answers.")
+    greetings: list[str] = Field(description="Morning (before 11), day (before 18), evening.")
+    ui: dict[str, str] = Field(description="The phone app's wording (keys start with 'app_').")
 
 
 class ExplainerInfo(BaseModel):
@@ -702,6 +717,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise HTTPException(404, f"No explainer '{slug}'.")
         return exp
 
+    @app.get("/languages", response_model=list[LanguageInfo])
+    def language_list() -> list[LanguageInfo]:
+        """Every language the app teaches, German first.  Reads no DB."""
+        return [LanguageInfo(**p.public()) for p in languages.all_profiles()]
+
     @app.get("/explainers", response_model=list[ExplainerInfo])
     def explainer_list(con: sqlite3.Connection = Depends(get_con)) -> list[ExplainerInfo]:
         """Every explainer with its progress."""
@@ -937,7 +957,8 @@ def _grade_and_save(con: sqlite3.Connection, item: dict, drill_type: str, prompt
         tags = "" if correct else ("mcq article" if drill_type == "mcq_article" else "mcq")
         similarity = None
     else:
-        correct, tags, similarity = grade.grade(drill_type, gold, user_answer)
+        correct, tags, similarity = grade.grade(drill_type, gold, user_answer,
+                                                item.get("language"))
 
     today = srs.today()
     goal_met_before = goals.met_on(con, today)

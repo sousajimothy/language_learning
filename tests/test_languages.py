@@ -230,7 +230,8 @@ def test_reader_and_chat_import_lexicons_are_german_only():
     assert {it["id"] for it in reader.load_items(con, "fr")} == FR_IDS
     terms = chat_import.load_existing_terms(con)
     assert "chat" not in terms and "chien" not in terms
-    assert chat_import.term_key("le chat") in chat_import.load_existing_terms(con, "fr")
+    assert chat_import.term_key("le chat", "fr") == "chat"
+    assert "chat" in chat_import.load_existing_terms(con, "fr")
 
 
 def test_explainer_rows_get_the_explainer_language():

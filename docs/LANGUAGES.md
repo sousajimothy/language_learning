@@ -17,12 +17,34 @@ The app started as a German trainer and now holds French as well (epic #95). Ger
 - The `de`, `de_mit_artikel` and `examples.de_sentence` columns hold the word or sentence in the item's own language, French included. They keep their names so German code and the golden tests stay unchanged.
 - Imports match existing words by spelling and English **within one language** (`ingest_export.upsert_vocab_items(..., language=...)`), so French *chat* and German *Chat* are two different items.
 - Every query that builds a queue, the daily plan, stats, weak items, the review forecast or the Reader and tutor word lists goes through `storage.vocab_filter`, which adds `v.language = ?`. Without a language argument it means German (`storage.DEFAULT_LANGUAGE`). Pass `language=None` to see every language.
-- The noun check behind the article boost (`notes LIKE '%Substantiv%'`, `der`/`die`/`das`) only applies to German items.
+- The noun check behind the article boost uses each item's own language: `Substantiv` and `der`/`die`/`das` for German, `nom` and `le`/`la` for French (`languages.noun_sql_case`).
 - Grammar-topic exercise rows take the language of their topic (`Explainer.language`, `"language"` in the topic JSON, default `de`). Reader saves, tutor corrections and word-tree verbs are German for now (`reader.LANGUAGE`, `tutor.LANGUAGE`).
+
+## Language profiles
+
+Everything that differs between languages lives in one profile per language: `german_pipeline/languages/de.py` and `fr.py` (#101). Code asks the profile instead of hard-coding German: `languages.get("fr")`, or `languages.for_item(item)` for a vocab item (its `language`, German when missing). A profile holds:
+
+- the name, native name and short label ("German", "Deutsch", "DE");
+- articles and gender: the article prefixes of a dictionary form, the gender of each article, the options of an article drill, the indefinite articles, and for French the elision rule (`le`/`la` become `l'` before a vowel or a mute *h*, not before an *h aspiré* or a *y*);
+- the noun check (Python and SQL) and the words Chat Import strips before it compares terms;
+- the answer normaliser and the accent policy used in grading: which spellings without the special letters are accepted (German `ae` for `ä`; French `oe` for `œ`), the error tag (`umlaut`, `accent`) and its feedback wording;
+- the accent keys shown under typed answers, the greetings and the wording of drills and the phone app;
+- the TTS voice and instructions, and prompt fragments (language name, level wording, JSON keys).
+
+The phone app gets its part from `GET /languages`.
+
+### Drill type names
+
+Drill types keep their German-era names in every language: `en_to_de` means "English → the item's language", `article` and `mcq_article` "the item's article", `mcq_en_to_de` "pick the word in the item's language". The language comes from the item, so attempts, XP, practice modes and stats need no new names, and German history stays as it is. A drill that only one language has gets its own name (`sep_verb` is German; French gender and conjugation drills come with #109 and #110).
+
+In French only nouns shown with `le` or `la` get an article drill: `l'` and `les` don't show the gender.
+
+### Adding a language
+
+Add one module, for example `german_pipeline/languages/es.py`, with `PROFILE = Profile(code="es", ...)`. The registry finds it on its own; `tests/test_language_profiles.py` checks that every module is a profile. Rows of that language get `vocab_items.language = 'es'`.
 
 ## Still to come in epic #95
 
-- #101: a language profile (articles, special characters, TTS voice, prompts) for German and French.
 - #102: the shared streak and XP, with the daily goal and new-word cap per language.
 - #104: the Grammar hub.
 - #105: French enrichment and pronunciation.

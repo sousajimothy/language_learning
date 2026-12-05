@@ -9,6 +9,8 @@
  *                  button opens this app at #practice={slug}
  *   GET  /tutor/cards  contrast cards saved from a tutor chat (issue #45); the
  *                  tutor's "Practise them now" opens this app at #cards={ids}
+ *   GET  /languages  the language profiles (issue #101): greetings, accent keys
+ *                  and wording come from there, not from this file
  * Nothing is graded or scheduled here.
  */
 (() => {
@@ -25,7 +27,9 @@
   const PLACEHOLDER = { sep_verb: 'Type the verb…', grammar_form: 'Type the missing words…',
     contrast: 'Type the natural form…' };
   const EN_PROMPT = new Set(['en_to_de', 'mcq_en_to_de', 'grammar_choice']);
-  const UMLAUT_KEYS = ['ä', 'ö', 'ü', 'ß'];
+  // The language being practised; the language switch comes with #103.
+  const ACTIVE_LANGUAGE = 'de';
+  let LANG = null;      // its profile from GET /languages
 
   const S = { items: [], i: 0, results: [], extra: false, busy: false, shownAt: 0, goal: null,
     explainer: null };
@@ -65,9 +69,21 @@
 
   const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
 
+  // The active language's profile (greetings, accent keys, wording), fetched once.
+  async function loadLanguage() {
+    if (!LANG) {
+      const list = await api('/languages');
+      LANG = list.find((l) => l.code === ACTIVE_LANGUAGE) || list[0];
+    }
+    return LANG;
+  }
+  const langCode = () => (LANG ? LANG.code : ACTIVE_LANGUAGE);
+  const ui = (key, fallback) => (LANG && LANG.ui[key]) || fallback;
+
   function greeting() {
+    if (!LANG) return 'Hello';
     const hr = new Date().getHours();
-    return hr < 11 ? 'Guten Morgen' : hr < 18 ? 'Guten Tag' : 'Guten Abend';
+    return LANG.greetings[hr < 11 ? 0 : hr < 18 ? 1 : 2];
   }
 
   function longDate(iso) {
@@ -170,7 +186,7 @@
     show(h('p', { class: 'loading' }, 'Loading today’s plan…'));
     let q;
     try {
-      q = await api('/queue');
+      [q] = await Promise.all([api('/queue'), loadLanguage()]);
     } catch (e) {
       return showError(e.message, home);
     }
@@ -220,12 +236,12 @@
     // Reader (issue #44): paste a text, tap words to translate and save them.
     const readerLink = h('a', { class: 'module-link', href: 'reader/' },
       h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '📖'),
-      h('span', {}, h('b', {}, 'Reader'), h('small', {}, 'Paste a German text · tap words to save them')),
+      h('span', {}, h('b', {}, 'Reader'), h('small', {}, ui('app_reader_subtitle', 'Paste a text · tap words to save them'))),
       h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
     // AI tutor (issue #45): a short chat that uses due and weak words.
     const tutorLink = h('a', { class: 'module-link', href: 'tutor/' },
       h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '💬'),
-      h('span', {}, h('b', {}, 'Tutor'), h('small', {}, 'Chat in German with your due and weak words')),
+      h('span', {}, h('b', {}, 'Tutor'), h('small', {}, ui('app_tutor_subtitle', 'Chat with your due and weak words'))),
       h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
     const links = [tutorLink, trees, readerLink];
     // Grammar explainers (issue #42): read, then practise.
@@ -325,16 +341,16 @@
     if (isMcq) {
       const opts = it.choices.map((c, k) => h('button', {
         class: 'opt', type: 'button', 'data-choice': c, onclick: () => submit(c),
-      }, h('span', { class: 'k' }, String(k + 1)), h('span', { class: 't', lang: 'de' }, c)));
+      }, h('span', { class: 'k' }, String(k + 1)), h('span', { class: 't', lang: langCode() }, c)));
       card.append(h('div', { class: 'options' }, opts));
     } else {
       const input = h('input', {
-        class: 'answer', type: 'text', name: 'answer', lang: 'de', autocomplete: 'off',
+        class: 'answer', type: 'text', name: 'answer', lang: langCode(), autocomplete: 'off',
         autocapitalize: 'off', autocorrect: 'off', spellcheck: false, enterkeyhint: 'done',
         'aria-label': 'Your answer',
-        placeholder: PLACEHOLDER[it.drill_type] || 'Type the German…',
+        placeholder: PLACEHOLDER[it.drill_type] || ui('app_type_placeholder', 'Type your answer…'),
       });
-      const keys = UMLAUT_KEYS.map((ch) => h('button', {
+      const keys = (LANG ? LANG.accent_keys : []).map((ch) => h('button', {
         class: 'key', type: 'button', tabindex: '-1', 'aria-label': `Insert ${ch}`,
         onmousedown: (e) => e.preventDefault(),          // keep the keyboard open
         onclick: () => insertAtCaret(input, ch),
@@ -429,13 +445,13 @@
       res.goal && res.goal.just_met ? h('p', { class: 'goal-up' },
         '🎯 Daily goal reached!',
         res.goal.freeze_earned ? ' 🧊 You earned a streak freeze.' : '') : null,
-      h('p', { class: 'expected', lang: 'de' }, res.expected),
+      h('p', { class: 'expected', lang: langCode() }, res.expected),
       !res.correct && !isMcq
-        ? h('p', { class: 'yours' }, answer.trim() ? ['You wrote: ', h('s', { lang: 'de' }, answer.trim())] : 'No answer given.')
+        ? h('p', { class: 'yours' }, answer.trim() ? ['You wrote: ', h('s', { lang: langCode() }, answer.trim())] : 'No answer given.')
         : null,
       res.note ? h('p', { class: 'flag' }, res.note) : null,
       res.example ? h('div', { class: 'example' },
-        h('p', { class: 'de', lang: 'de' }, res.example.de),
+        h('p', { class: 'de', lang: langCode() }, res.example.de),
         res.example.en ? h('p', { class: 'en' }, res.example.en) : null) : null,
       h('p', { class: 'review-label' }, res.review.label),
     );
@@ -546,7 +562,8 @@
 
   // The explainer pages' Practise button opens #practice=<slug> (issue #42),
   // the tutor's "Practise them now" #cards=<ids> (issue #45).
-  function route() {
+  async function route() {
+    try { await loadLanguage(); } catch (e) { /* home() shows the error; drills still work */ }
     const m = /^#practice=([\w-]+)$/.exec(location.hash);
     const c = /^#cards=(\d+(?:,\d+)*)$/.exec(location.hash);
     if (!m && !c) return home();

@@ -26,6 +26,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Optional
 
+from german_pipeline import languages
+
 # ---------------------------------------------------------------------------
 # Kinds
 # ---------------------------------------------------------------------------
@@ -284,14 +286,12 @@ def triage(
 # Step 3 — duplicates against the DB
 # ---------------------------------------------------------------------------
 
-_ARTICLES = r"(?:der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines)"
-
-
-def term_key(s: str) -> str:
-    """Normalise a German term for duplicate detection (articles, 'sich', case, punctuation)."""
+def term_key(s: str, language: str = "de") -> str:
+    """Normalise a term for duplicate detection: the language's articles and
+    reflexive pronoun ('sich'; profile ``term_prefix_re``), case, punctuation."""
     s = s.casefold().strip()
     s = re.sub(r"[\"'“”„‚‘’!?.,;:()\[\]]", " ", s)
-    s = re.sub(rf"^(?:{_ARTICLES}|sich)\s+", "", s.strip())
+    s = re.sub("^" + languages.get(language).term_prefix_re, "", s.strip())
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -305,7 +305,7 @@ def load_existing_terms(con: sqlite3.Connection, language: str = "de") -> dict[s
             (language,) if has_language else ()).fetchall():
         for s in (de, de_art):
             if s:
-                out.setdefault(term_key(s), de_art or de)
+                out.setdefault(term_key(s, language), de_art or de)
     return out
 
 

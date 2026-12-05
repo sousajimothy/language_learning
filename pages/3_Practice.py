@@ -731,7 +731,8 @@ elif phase == "question":
         else:
             user_answer = user_input.strip()
             is_correct, error_tags, similarity = grade_module.grade(
-                drill_type, gold_answer, user_answer
+                drill_type, gold_answer, user_answer,
+                st.session_state["practice_current_item"].get("language"),
             )
 
         item = st.session_state["practice_current_item"]
