@@ -386,6 +386,7 @@ def plan_items(con: sqlite3.Connection, plan: TodayPlan) -> list[dict]:
         out.append({
             "id": vid, "de": row["de"], "de_mit_artikel": row["de_mit_artikel"],
             "en": row["en"], "notes": row["notes"], "source": row["source"],
+            "word_type": row["word_type"],
             "due": vid in review_set, "new": vid in new_set,
             "examples": examples.get(vid, []),
         })

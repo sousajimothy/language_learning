@@ -28,7 +28,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from german_pipeline import (daily, drills, explainers, goals, latency, sep_verbs, sessions, srs,
+from german_pipeline import (contrast, daily, drills, explainers, goals, latency, sep_verbs, sessions, srs,
                              storage, streak, xp)
 from german_pipeline import grade as grade_module
 from ui_utils import (
@@ -57,6 +57,7 @@ DRILL_LABELS: dict[str, tuple[str, str]] = {
     "sep_verb":      ("Verb",       "#2F855A"),
     "grammar_form":   ("Grammar",    "#B7791F"),
     "grammar_choice": ("Grammar",    "#B7791F"),
+    "contrast":       ("More natural", "#C05621"),
 }
 
 MODE_META: dict[str, tuple[str, str, str]] = {
@@ -664,9 +665,10 @@ elif phase == "question":
         st.markdown(_drill_badge_html(drill_type, bool(current.get("new"))),
                     unsafe_allow_html=True)
 
-        if drill_type in ("cloze", "sep_verb", "grammar_form"):
+        if drill_type in ("cloze", "sep_verb", "grammar_form", "contrast"):
             heading = {"sep_verb": "Fill in the verb",
                        "grammar_form": explainers.title_for(current) or "Fill in the blank",
+                       "contrast": "A more natural way to say it",
                        }.get(drill_type, "Fill in the blank")
             st.markdown(
                 '<div style="font-size:0.75rem;color:color-mix(in srgb, var(--text-color) 35%, transparent);'
@@ -678,6 +680,8 @@ elif phase == "question":
             st.caption(sep_verbs.INSTRUCTION)
         elif drill_type in explainers.DRILL_TYPES:
             st.caption(explainers.instruction_for(current, drill_type) or "")
+        elif drill_type == contrast.DRILL_TYPE:
+            st.caption(contrast.INSTRUCTION)
         st.markdown(
             f'<div class="question-prompt">{prompt}</div>',
             unsafe_allow_html=True,

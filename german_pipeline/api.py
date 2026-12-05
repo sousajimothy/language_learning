@@ -59,6 +59,16 @@ Endpoints (JSON):
   (adds the word with its sentence as the example, through the Chat Import
   path; duplicates are reported, not re-added).  Texts are not stored.  The
   page is ``/app/reader/``.
+* ``/tutor/*`` — AI tutor conversations (issue #45, ``german_pipeline.tutor``):
+  ``POST /tutor/start`` (3–6 due or weak words and the tutor's first message),
+  ``POST /tutor/turn`` (the learner's message: the tutor's reply, the
+  corrections and the target words it used; one LLM call each),
+  ``POST /tutor/finish`` (words used, corrections without duplicates; no LLM
+  call), ``POST /tutor/save`` (the ticked corrections become contrast cards,
+  ``german_pipeline.contrast``) and ``GET /tutor/cards?ids=`` (their drills,
+  to practise them straight away; answers go to ``POST /answers``).  The
+  conversation lives on the phone and is sent with each turn; the server
+  keeps no chat text.  The page is ``/app/tutor/``.
 * ``GET  /app/``    — the phone web app (PWA, issue #33): static files from
   ``phone_app/`` (app shell, manifest, service worker).  ``/`` redirects
   there.  All learning logic stays in the engine; the app only shows the
@@ -99,8 +109,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from german_pipeline import (daily, drills, explainers, goals, grade, reader, sep_verbs, sessions,
-                             srs, storage, streak, word_tree_progress, xp)
+from german_pipeline import (contrast, daily, drills, explainers, goals, grade, reader, sep_verbs,
+                             sessions, srs, storage, streak, tutor, word_tree_progress, xp)
 
 DEFAULT_DB = Path("output/german.db")
 DB_ENV = "GERMAN_PIPELINE_DB"
@@ -119,7 +129,7 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 Mode = Literal["mixed", "translate", "articles", "cloze", "mcq"]
 DrillType = Literal["en_to_de", "article", "cloze", "sep_verb", "grammar_form", "grammar_choice",
-                    "mcq_en_to_de", "mcq_article"]
+                    "contrast", "mcq_en_to_de", "mcq_article"]
 _MCQ = drills.MCQ_TYPES
 
 
@@ -143,8 +153,10 @@ class QueueItem(BaseModel):
         None, description="Leitner box. null marks a new item (never answered); "
                           "show it as 'new'.")
     source: Optional[str] = None
-    help: Optional[str] = Field(None, description="How to answer this drill (sep_verb, grammar exercises).")
-    topic: Optional[str] = Field(None, description="Explainer title for grammar exercises, e.g. 'Konjunktiv II'.")
+    help: Optional[str] = Field(None, description="How to answer this drill (sep_verb, grammar exercises, "
+                                                  "contrast cards).")
+    topic: Optional[str] = Field(None, description="Explainer title for grammar exercises, e.g. 'Konjunktiv II'; "
+                                                   "'More natural' for contrast cards.")
 
 
 class PlanInfo(BaseModel):
@@ -377,7 +389,8 @@ class AnswerOut(BaseModel):
                                         "'verb_form'; for grammar_form 'word_count'.")
     note: Optional[str] = Field(None, description="One line on a typo, an umlaut/ß slip or, for sep_verb, "
                                                   "the verb position rule; for a wrong answer to a grammar "
-                                                  "exercise, the rule it practises (grade.feedback_note).")
+                                                  "exercise, the rule it practises; for a contrast card, "
+                                                  "the tutor's explanation (grade.feedback_note).")
     similarity: Optional[float] = None
     example: Optional[Example] = Field(None, description="Example sentence for the item, if any.")
     review: ReviewInfo
@@ -450,6 +463,101 @@ class ReaderSaveOut(BaseModel):
     en: str
     status: ReaderStatus
     label: str
+
+
+_TARGET_IDS = Field(min_length=1, max_length=tutor.TARGETS_RANGE[1],
+                    description="vocab_ids of the words in play, from /tutor/start.")
+_TOPIC = Field("", max_length=tutor.MAX_TOPIC, description="e.g. 'Arbeit'; empty: the tutor chooses.")
+
+
+class TutorStartIn(BaseModel):
+    topic: str = _TOPIC
+    n: int = Field(tutor.DEFAULT_TARGETS, ge=tutor.TARGETS_RANGE[0], le=tutor.TARGETS_RANGE[1],
+                   description="Words in play.")
+
+
+class TutorTarget(BaseModel):
+    vocab_id: int
+    de: str
+    en: str
+    reason: Literal["due", "weak", "learning"]
+    box: Optional[int] = None
+
+
+class TutorMessage(BaseModel):
+    role: Literal["tutor", "learner"]
+    text: str = Field(max_length=tutor.MAX_HISTORY_TEXT)
+
+
+class TutorCorrection(BaseModel):
+    wrong: str = Field(min_length=1, max_length=120, description="The learner's words, as written.")
+    right: str = Field(min_length=1, max_length=120, description="A more natural way to say them.")
+    note: str = Field("", max_length=300, description="Why, in one short English sentence.")
+    sentence: str = Field("", max_length=500, description="The corrected sentence (contains `right`), or ''.")
+    sentence_en: str = Field("", max_length=500)
+    original: str = Field("", max_length=tutor.MAX_MESSAGE, description="The learner's message.")
+
+
+class TutorStartOut(BaseModel):
+    topic: str
+    targets: list[TutorTarget]
+    reply: str = Field(description="The tutor's first message (German).")
+    reply_en: str = ""
+    max_turns: int = Field(description="Learner messages in a conversation.")
+    topics: list[str] = Field(description="Suggested topics.")
+
+
+class TutorTurnIn(BaseModel):
+    targets: list[int] = _TARGET_IDS
+    topic: str = _TOPIC
+    history: list[TutorMessage] = Field(default_factory=list, max_length=2 * tutor.MAX_TURNS + 1,
+                                        description="The conversation so far, oldest first.")
+    message: str = Field(min_length=1, max_length=tutor.MAX_MESSAGE, description="The learner's new message.")
+
+
+class TutorTurnOut(BaseModel):
+    reply: str
+    reply_en: str = ""
+    corrections: list[TutorCorrection] = Field(description="More natural ways to say parts of `message`.")
+    used: list[int] = Field(description="Target vocab_ids used in `message`.")
+    turn: int = Field(description="Learner messages so far, this one included.")
+    turns_left: int
+    done: bool = Field(description="The last turn: the tutor said goodbye.")
+
+
+class TutorFinishIn(BaseModel):
+    targets: list[int] = _TARGET_IDS
+    history: list[TutorMessage] = Field(default_factory=list, max_length=2 * tutor.MAX_TURNS + 1)
+    corrections: list[TutorCorrection] = Field(default_factory=list, max_length=tutor.MAX_CORRECTIONS)
+
+
+class TutorSummaryCorrection(TutorCorrection):
+    saved_id: Optional[int] = Field(None, description="Already a contrast card (vocab_id).")
+
+
+class TutorFinishOut(BaseModel):
+    used: list[int]
+    unused: list[int]
+    learner_turns: int
+    corrections: list[TutorSummaryCorrection]
+
+
+class TutorSaveIn(BaseModel):
+    corrections: list[TutorCorrection] = Field(min_length=1, max_length=tutor.MAX_CORRECTIONS)
+
+
+class TutorSaved(BaseModel):
+    wrong: str
+    right: str
+    added: bool
+    duplicate: bool = Field(description="Already a contrast card: nothing was written.")
+    vocab_id: int
+
+
+class TutorSaveOut(BaseModel):
+    added: int
+    duplicates: int
+    results: list[TutorSaved]
 
 
 # ---------------------------------------------------------------------------
@@ -533,7 +641,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 vocab_id=item["id"], drill_type=drill_type, prompt=prompt,
                 choices=choices, due=item["due"], box=state.box if state else None,
                 source=item.get("source"), help=_help(item, drill_type),
-                topic=explainers.title_for(item),
+                topic=_topic(item),
             ))
 
         if extra:
@@ -712,6 +820,84 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise _lookup_failed(exc)
         return ReaderSaveOut(**saved.as_dict())
 
+    # ── AI tutor (issue #45) ──────────────────────────────────────────────
+    def _tutor_failed(exc: tutor.TutorFailed) -> HTTPException:
+        return HTTPException(503 if exc.kind == "config" else 502, str(exc))
+
+    def _targets(con: sqlite3.Connection, ids: list[int]) -> list[tutor.Target]:
+        targets = tutor.load_targets(con, ids)
+        if not targets:
+            raise HTTPException(422, "None of these words can be used in a conversation.")
+        return targets
+
+    def _history(msgs: list[TutorMessage]) -> list[tutor.Message]:
+        return [tutor.Message(m.role, m.text) for m in msgs]
+
+    def _corrections(cs: list[TutorCorrection]) -> list[tutor.Correction]:
+        return [tutor.Correction(**c.model_dump()) for c in cs]
+
+    @app.post("/tutor/start", response_model=TutorStartOut)
+    def tutor_start(body: TutorStartIn, con: sqlite3.Connection = Depends(get_con)) -> TutorStartOut:
+        """Pick the words in play (due and weak first) and get the tutor's
+        first message (one LLM call).  Reads only."""
+        targets = tutor.pick_targets(con, body.n)
+        if not targets:
+            raise HTTPException(409, "No words to practise yet: add or practise some words first.")
+        try:
+            first = tutor.opening(targets, body.topic)
+        except tutor.TutorFailed as exc:
+            raise _tutor_failed(exc)
+        return TutorStartOut(topic=body.topic.strip(), targets=[TutorTarget(**t.as_dict()) for t in targets],
+                             reply=first.reply, reply_en=first.reply_en, max_turns=tutor.MAX_TURNS,
+                             topics=list(tutor.TOPICS))
+
+    @app.post("/tutor/turn", response_model=TutorTurnOut)
+    def tutor_turn(body: TutorTurnIn, con: sqlite3.Connection = Depends(get_con)) -> TutorTurnOut:
+        """The tutor's reply to the learner's message, with corrections and the
+        target words used (one LLM call).  Reads only."""
+        targets = _targets(con, body.targets)
+        try:
+            res = tutor.take_turn(con, targets, body.topic, _history(body.history), body.message)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        except tutor.TutorFailed as exc:
+            raise _tutor_failed(exc)
+        return TutorTurnOut(**res.as_dict())
+
+    @app.post("/tutor/finish", response_model=TutorFinishOut)
+    def tutor_finish(body: TutorFinishIn, con: sqlite3.Connection = Depends(get_con)) -> TutorFinishOut:
+        """Words used over the whole conversation and the corrections without
+        duplicates, each marked when it is already saved.  No LLM call; reads only."""
+        s = tutor.summarize(con, _targets(con, body.targets), _history(body.history),
+                            _corrections(body.corrections))
+        return TutorFinishOut(**s.as_dict())
+
+    @app.post("/tutor/save", response_model=TutorSaveOut)
+    def tutor_save(body: TutorSaveIn, con: sqlite3.Connection = Depends(get_con)) -> TutorSaveOut:
+        """Save the ticked corrections as contrast cards (new items in the
+        daily plan).  Corrections already saved are reported, not re-added."""
+        results = tutor.save(con, _corrections(body.corrections))
+        return TutorSaveOut(added=sum(r.added for r in results), duplicates=sum(r.duplicate for r in results),
+                            results=[TutorSaved(**r.as_dict()) for r in results])
+
+    @app.get("/tutor/cards", response_model=list[QueueItem])
+    def tutor_cards(ids: str = Query(..., pattern=r"^\d+(,\d+){0,29}$",
+                                     description="Comma-separated vocab_ids from /tutor/save."),
+                    con: sqlite3.Connection = Depends(get_con)) -> list[QueueItem]:
+        """The contrast-card drills for these items, to practise them now.
+        Items that are not contrast cards are left out.  Reads only."""
+        out = []
+        for vid in dict.fromkeys(int(i) for i in ids.split(",")):
+            item = _load_item(con, vid)
+            drill = contrast.make_drill(item) if item else None
+            if drill is None:
+                continue
+            state = srs.get_state(con, vid)
+            out.append(QueueItem(vocab_id=vid, drill_type=drill[0], prompt=drill[1], due=False,
+                                 box=state.box if state else None, source=item.get("source"),
+                                 help=contrast.INSTRUCTION, topic=_topic(item)))
+        return out
+
     # The explainer pages (issue #42) live with their exercises in
     # german_pipeline/explainers/ (the Streamlit page embeds the same files).
     @app.get("/app/explainers/{slug}", include_in_schema=False)
@@ -783,7 +969,17 @@ def _grade_and_save(con: sqlite3.Connection, item: dict, drill_type: str, prompt
 def _help(item: dict, drill_type: str) -> Optional[str]:
     if drill_type == "sep_verb":
         return sep_verbs.INSTRUCTION
+    if drill_type == contrast.DRILL_TYPE:
+        return contrast.INSTRUCTION
     return explainers.instruction_for(item, drill_type)
+
+
+def _topic(item: dict) -> Optional[str]:
+    """Tag shown on the card: the explainer's title, or 'More natural' for
+    a contrast card."""
+    if contrast.is_contrast_item(item):
+        return "More natural"
+    return explainers.title_for(item)
 
 
 def _load_item(con: sqlite3.Connection, vocab_id: int) -> Optional[dict]:

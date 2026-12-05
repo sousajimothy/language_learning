@@ -348,7 +348,7 @@ def test_gold_answer_matches_pick_drill_with_pool(db):
             seen.add(drill_type)
             assert drills.gold_answer(item, drill_type) == gold, (item["id"], drill_type)
     # Grammar exercises (#42) are covered in test_explainers.py.
-    assert seen == set(drills.DRILL_TYPES) - set(explainers.DRILL_TYPES)
+    assert seen == set(drills.DRILL_TYPES) - set(explainers.DRILL_TYPES) - {"contrast"}   # own tests
 
 
 def test_gold_answer_none_when_not_applicable():

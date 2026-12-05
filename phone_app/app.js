@@ -7,6 +7,8 @@
  *                  grammar explainers and their exercises (issue #42); the
  *                  explainer pages are /app/explainers/{slug}, whose Practise
  *                  button opens this app at #practice={slug}
+ *   GET  /tutor/cards  contrast cards saved from a tutor chat (issue #45); the
+ *                  tutor's "Practise them now" opens this app at #cards={ids}
  * Nothing is graded or scheduled here.
  */
 (() => {
@@ -17,9 +19,11 @@
   const DRILL_LABEL = {
     en_to_de: 'Translate', article: 'Article', cloze: 'Fill the gap', sep_verb: 'Verb',
     grammar_form: 'Grammar', grammar_choice: 'Grammar', mcq_en_to_de: 'Choose', mcq_article: 'Article',
+    contrast: 'More natural',
   };
   // How to answer: the API sends it as `help` (sep_verbs.INSTRUCTION, explainer instructions).
-  const PLACEHOLDER = { sep_verb: 'Type the verb…', grammar_form: 'Type the missing words…' };
+  const PLACEHOLDER = { sep_verb: 'Type the verb…', grammar_form: 'Type the missing words…',
+    contrast: 'Type the natural form…' };
   const EN_PROMPT = new Set(['en_to_de', 'mcq_en_to_de', 'grammar_choice']);
   const UMLAUT_KEYS = ['ä', 'ö', 'ü', 'ß'];
 
@@ -218,7 +222,12 @@
       h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '📖'),
       h('span', {}, h('b', {}, 'Reader'), h('small', {}, 'Paste a German text · tap words to save them')),
       h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
-    const links = [trees, readerLink];
+    // AI tutor (issue #45): a short chat that uses due and weak words.
+    const tutorLink = h('a', { class: 'module-link', href: 'tutor/' },
+      h('span', { class: 'module-icon', 'aria-hidden': 'true' }, '💬'),
+      h('span', {}, h('b', {}, 'Tutor'), h('small', {}, 'Chat in German with your due and weak words')),
+      h('span', { class: 'module-go', 'aria-hidden': 'true' }, '→'));
+    const links = [tutorLink, trees, readerLink];
     // Grammar explainers (issue #42): read, then practise.
     try {
       const list = await api('/explainers');
@@ -248,6 +257,22 @@
     start(set.items, false, set.goal, { slug: set.slug, title: set.title });
   }
 
+  // Contrast cards just saved in the tutor (issue #45): practise them now.
+  async function practiseCards(ids) {
+    show(h('p', { class: 'loading' }, 'Getting your cards…'));
+    let items;
+    try {
+      items = await fetch(`/tutor/cards?ids=${encodeURIComponent(ids)}`).then((r) => {
+        if (!r.ok) throw new Error(`Server error ${r.status}`);
+        return r.json();
+      });
+    } catch (e) {
+      return showError(e.message, () => practiseCards(ids));
+    }
+    if (!items.length) return home();
+    start(items, false, null, null, true);
+  }
+
   async function keepGoing() {
     show(h('p', { class: 'loading' }, 'Picking a few more…'));
     let q;
@@ -260,9 +285,9 @@
     start(q.items, true, q.goal);
   }
 
-  function start(items, extra, goal, explainer) {
+  function start(items, extra, goal, explainer, cards) {
     Object.assign(S, { items, i: 0, results: [], extra, busy: false, goal: goal || null,
-      sessionId: newSessionId(), explainer: explainer || null });
+      sessionId: newSessionId(), explainer: explainer || null, cards: !!cards });
     question();
   }
 
@@ -382,7 +407,9 @@
   function feedback(it, answer, res, slot) {
     const near = !res.correct && /\bnear_miss\b/.test(res.error_tags);
     const kind = res.correct ? 'ok' : near ? 'close' : 'no';
-    const verdict = res.correct ? (res.note ? 'Richtig, nearly perfect' : 'Richtig!')
+    // A contrast card's note is its explanation (issue #45), not a slip.
+    const slip = res.drill_type === 'contrast' ? /\b(typo|umlaut)\b/.test(res.error_tags) : !!res.note;
+    const verdict = res.correct ? (slip ? 'Richtig, nearly perfect' : 'Richtig!')
       : near ? 'Almost' : 'Not quite';
 
     // MCQ: mark the right and the chosen option.
@@ -433,7 +460,7 @@
     try { sess = await api(`/sessions/${encodeURIComponent(S.sessionId)}`); } catch (e) { /* optional */ }
     const parts = [
       h('p', { class: 'muted' }, S.explainer ? `${S.explainer.title} · exercises done`
-        : S.extra ? 'Bonus round done' : 'Session done'),
+        : S.cards ? 'More natural · cards done' : S.extra ? 'Bonus round done' : 'Session done'),
       h('p', { class: 'big' }, `${ok} / ${n}`),
       h('p', { class: 'muted' }, `correct${n - ok ? ` · ${plural(n - ok, S.explainer ? 'exercise' : 'word')} to see again soon` : ''}`),
     ];
@@ -454,6 +481,10 @@
       const ex = S.explainer;
       parts.push(h('p', { class: 'note' }, 'These exercises are now in your reviews and come back with today’s plan when they are due.'));
       actions.push(h('a', { class: 'btn block', href: `explainers/${ex.slug}` }, `Back to ${ex.title}`));
+    }
+    if (S.cards) {
+      parts.push(h('p', { class: 'note' }, 'These cards are now in your reviews and come back with today’s plan when they are due.'));
+      actions.push(h('a', { class: 'btn block', href: 'tutor/' }, 'Back to the tutor'));
     }
     if (q && q.plan.done_for_today) {
       parts.push(h('p', { class: 'note done' }, h('b', {}, 'Done for today. '),
@@ -513,12 +544,14 @@
     if (!S.busy) home();
   });
 
-  // The explainer pages' Practise button opens #practice=<slug> (issue #42).
+  // The explainer pages' Practise button opens #practice=<slug> (issue #42),
+  // the tutor's "Practise them now" #cards=<ids> (issue #45).
   function route() {
     const m = /^#practice=([\w-]+)$/.exec(location.hash);
-    if (!m) return home();
+    const c = /^#cards=(\d+(?:,\d+)*)$/.exec(location.hash);
+    if (!m && !c) return home();
     history.replaceState(null, '', location.pathname + location.search);   // reload → today
-    return practiseExplainer(m[1]);
+    return m ? practiseExplainer(m[1]) : practiseCards(c[1]);
   }
   window.addEventListener('hashchange', route);
   route();
