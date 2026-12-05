@@ -54,7 +54,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Iterable, Optional, Sequence
 
-from german_pipeline import chat_import, contrast, reader, srs
+from german_pipeline import chat_import, contrast, phrases, reader, srs
 
 log = logging.getLogger(__name__)
 
@@ -232,42 +232,6 @@ def _words(s: str) -> str:
     return " ".join(re.findall(r"[\w']+", (s or "").replace("’", "'").casefold()))
 
 
-#: Words a phrase can leave out when it is used: placeholders (``jdm.``,
-#: ``etwas``), ``sich``, and the Reader's common function words (articles,
-#: pronouns, prepositions, …), so "den" vs "dem" doesn't matter.
-_PLACEHOLDERS = frozenset("""
-    etwas etw jemand jemanden jemandem jemandes jd jdn jdm jds sich einander
-""".split())
-_PHRASE_WORD = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*")
-
-
-def _phrase_parts(item: dict) -> list[dict]:
-    """The content words of a multi-word phrase with a verb, as single-word
-    items for the Reader's matching (issue #92): ``"Den Rhythmus beibehalten"``
-    → ``Rhythmus`` (noun) and ``beibehalten`` (verb).
-
-    The verb is the last word when it looks like an infinitive (lower case,
-    ends in ``-n``); capitalised words are nouns, other lower-case words get
-    adjective forms (which include the word itself).  Placeholders and
-    function words are dropped.  ``[]`` for single words and for phrases
-    without such a verb ("auf jeden Fall"): those keep the exact match."""
-    s = re.split(r"\s*(?:/|\(|=)\s*", _display(item))[0]
-    words = _PHRASE_WORD.findall(s.replace("’", "'"))
-    if len(words) < 2:
-        return []
-    verb = words[-1]
-    if not verb.islower() or not verb.endswith("n") or verb in _PLACEHOLDERS:
-        return []
-    parts = [{"de": verb, "word_type": "verb"}]
-    for w in words[:-1]:
-        low = w.lower()
-        if low in _PLACEHOLDERS or low in reader.COMMON_WORDS:
-            continue
-        parts.append({"de": w, "word_type": "noun" if w[:1].isupper() else "adjective"})
-    return [{"id": -(i + 1), "de_mit_artikel": p["de"], "en": "", "notes": "", "plural": None,
-             "box": None, "due_date": None, **p} for i, p in enumerate(parts)]
-
-
 def _matched(lex: "reader.Lexicon", text: str) -> set[int]:
     """vocab_ids of *lex* found in *text*: the Reader's matching (inflected
     and split forms), and lower-case nouns too (people type that way on a
@@ -290,8 +254,9 @@ def used_ids(con_or_items, targets: Sequence[Target], text: str) -> list[int]:
     """vocab_ids of *targets* used in *text*: inflected and split forms (the
     Reader's matching), lower-case nouns too (people type that way on a
     phone), and multi-word phrases: written out in full, or with all their
-    content words in any form and order ("den Rhythmus beizubehalten",
-    "ich behalte den Rhythmus bei" for "Den Rhythmus beibehalten").
+    required words in one sentence, in any form and order
+    (:func:`phrases.phrase_used`: "den Rhythmus beizubehalten", "ich behalte
+    den Rhythmus bei" for "Den Rhythmus beibehalten").
 
     *con_or_items*: a connection, or the target items as ``reader.load_items``
     returns them (tests)."""
@@ -311,8 +276,7 @@ def used_ids(con_or_items, targets: Sequence[Target], text: str) -> list[int]:
         if " " in phrase and f" {phrase} " in said:
             found.add(it["id"])
             continue
-        parts = _phrase_parts(it)
-        if parts and _matched(reader.build_lexicon(parts), text) >= {p["id"] for p in parts}:
+        if phrases.phrase_used(_display(it), text):
             found.add(it["id"])
     return [t.vocab_id for t in targets if t.vocab_id in found]
 

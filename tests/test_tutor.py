@@ -258,10 +258,13 @@ def test_used_ids_phrase_placeholders_are_not_required():
     assert tutor.used_ids(items, targets, "Ich sage nichts.") == []
 
 
-def test_used_ids_phrase_without_a_verb_keeps_the_exact_match():
-    items = [_phrase(1, "auf jeden Fall")]
-    assert tutor.used_ids(items, [T(1)], "Das mache ich auf jeden Fall!") == [1]
-    assert tutor.used_ids(items, [T(1)], "Der Fall ist klar.") == []
+def test_used_ids_phrase_needs_all_its_words_negation_included():
+    items = [_phrase(1, "auf jeden Fall"), _phrase(2, "Glücksspiele spielen"), _phrase(3, "das habe ich")]
+    targets = [T(1), T(2), T(3)]
+    assert tutor.used_ids(items, targets, "Das mache ich auf jeden Fall!") == [1]
+    assert tutor.used_ids(items, targets, "Der Fall ist klar. Auf keinen Fall!") == []
+    assert tutor.used_ids(items, targets, "Ich habe nie ein Glücksspiel gespielt.") == [2]
+    assert tutor.used_ids(items, targets, "Das habe ich!") == [3]          # function words only: exact match
 
 
 # ---------------------------------------------------------------------------
