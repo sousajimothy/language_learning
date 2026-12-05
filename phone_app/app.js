@@ -13,6 +13,8 @@
  *                  tutor's "Practise them now" opens this app at #cards={ids}
  *   GET  /languages  the language profiles (issue #101): greetings, accent keys
  *                  and wording come from there, not from this file
+ *   GET  /audio/{id}?kind=word|sentence  the item or its example read aloud
+ *                  (issue #105); a 🔊 button in the feedback, French for now
  * Nothing is graded or scheduled here.
  */
 (() => {
@@ -478,6 +480,29 @@
     feedback(it, answer, res, slot);
   }
 
+  // Audio (issue #105): the server reads the item or its example aloud in the
+  // item's language (an MP3 made once).  German has no button yet: its
+  // practice screens stay as they were.
+  let playing = null;
+  function listenButton(it, kind) {
+    if (langCode() === 'de') return null;
+    const label = kind === 'word' ? 'Listen to the word' : 'Listen to the sentence';
+    const btn = h('button', { class: 'listen', type: 'button', 'aria-label': label, title: label }, '🔊');
+    btn.addEventListener('click', () => {
+      if (playing) playing.pause();
+      const a = new Audio(`/audio/${it.vocab_id}?kind=${kind}`);
+      playing = a;
+      btn.classList.add('on');
+      a.addEventListener('ended', () => btn.classList.remove('on'));
+      a.play().catch(() => {
+        btn.classList.remove('on');
+        btn.classList.add('off');
+        btn.title = 'Audio isn’t available right now';
+      });
+    });
+    return btn;
+  }
+
   function feedback(it, answer, res, slot) {
     const near = !res.correct && /\bnear_miss\b/.test(res.error_tags);
     const kind = res.correct ? 'ok' : near ? 'close' : 'no';
@@ -503,13 +528,13 @@
       res.goal && res.goal.just_met ? h('p', { class: 'goal-up' },
         '🎯 Daily goal reached!',
         res.goal.freeze_earned ? ' 🧊 You earned a streak freeze.' : '') : null,
-      h('p', { class: 'expected', lang: langCode() }, res.expected),
+      h('p', { class: 'expected', lang: langCode() }, res.expected, listenButton(it, 'word')),
       !res.correct && !isMcq
         ? h('p', { class: 'yours' }, answer.trim() ? ['You wrote: ', h('s', { lang: langCode() }, answer.trim())] : 'No answer given.')
         : null,
       res.note ? h('p', { class: 'flag' }, res.note) : null,
       res.example ? h('div', { class: 'example' },
-        h('p', { class: 'de', lang: langCode() }, res.example.de),
+        h('p', { class: 'de', lang: langCode() }, res.example.de, listenButton(it, 'sentence')),
         res.example.en ? h('p', { class: 'en' }, res.example.en) : null) : null,
       h('p', { class: 'review-label' }, res.review.label),
     );

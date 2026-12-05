@@ -303,6 +303,11 @@ a.btn { color: var(--ink); }
 .example { margin: 10px 0 0; padding-top: 10px; border-top: 1px dashed var(--line-2); }
 .example .de { font: 400 18px/1.35 var(--serif); margin: 0; }
 .example .en { color: var(--ink-3); font-size: 14px; margin: 2px 0 0; }
+/* Listen buttons in the feedback (#105) */
+.listen { margin-left: 8px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2);
+  background: var(--card); font-size: 16px; line-height: 1.4; vertical-align: middle; cursor: pointer; }
+.listen.on { border-color: var(--new); }
+.listen.off { opacity: .45; }
 .review-label { color: var(--ink-3); font-size: 13px; margin: 10px 0 0; }
 .next { margin-top: 14px; }
 .error { color: var(--bad); font-size: 15px; margin: 10px 0 0; }

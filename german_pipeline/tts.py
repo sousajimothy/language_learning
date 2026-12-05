@@ -12,7 +12,15 @@ loaded by the app as a plain ``<script>`` (works from ``file://`` too).
 Settings (``.env``):
 
     OPENAI_TTS_MODEL   default gpt-4o-mini-tts
-    OPENAI_TTS_VOICE   default marin
+    OPENAI_TTS_VOICE   default marin (the language profile's voice)
+
+Other languages (issue #105)
+----------------------------
+Synthesis takes a ``language``: the voice and the instructions come from its
+profile (``german_pipeline/languages/``), so French is read by a French
+speaker with French instructions.  :func:`cached_clip` makes clips on demand
+for the practice app (``GET /audio/{vocab_id}`` in ``api.py``): content-
+addressed files in ``<cache>/<language>/``, synthesised once per text.
 """
 
 from __future__ import annotations
@@ -57,7 +65,11 @@ PRONUNCIATION_HINTS = {
 }
 
 
-def instructions_for(text: str, kind: str) -> str:
+def instructions_for(text: str, kind: str, language: str = "de") -> str:
+    """TTS instructions for *text* ("word" or "sentence") in *language*, in
+    that language.  Pronunciation hints are German only."""
+    if language != "de":
+        return languages.get(language).tts_instructions[kind]
     hint = PRONUNCIATION_HINTS.get(text)
     return INSTRUCTIONS[kind] + (" " + hint if hint else "")
 
@@ -66,8 +78,8 @@ def tts_model() -> str:
     return os.getenv("OPENAI_TTS_MODEL", "").strip() or DEFAULT_TTS_MODEL
 
 
-def tts_voice() -> str:
-    return os.getenv("OPENAI_TTS_VOICE", "").strip() or DEFAULT_TTS_VOICE
+def tts_voice(language: str = "de") -> str:
+    return os.getenv("OPENAI_TTS_VOICE", "").strip() or languages.get(language).tts_voice
 
 
 def audio_name(text: str) -> str:
@@ -108,15 +120,15 @@ def speakable_texts(trees: list[dict]) -> dict[str, str]:
 SynthFn = Callable[[str, str], bytes]
 
 
-def openai_synthesize(text: str, kind: str) -> bytes:
-    """MP3 bytes for *text* from the configured OpenAI TTS model."""
+def openai_synthesize(text: str, kind: str, language: str = "de") -> bytes:
+    """MP3 bytes for *text* (in *language*) from the configured OpenAI TTS model."""
     model = tts_model()
     try:
         resp = llm.get_client().audio.speech.create(
             model=model,
-            voice=tts_voice(),
+            voice=tts_voice(language),
             input=text,
-            instructions=instructions_for(text, kind),
+            instructions=instructions_for(text, kind, language),
             response_format="mp3",
         )
         return resp.content
@@ -305,3 +317,39 @@ def generate(
     return AudioReport(total=len(texts), created=created if not dry_run else todo,
                        skipped=len(texts) - len(todo) + kept, removed=removed, failed=failed,
                        unverified=unverified, retried=retried)
+
+
+# ---------------------------------------------------------------------------
+# On-demand clips for the practice app (#105)
+# ---------------------------------------------------------------------------
+
+KINDS: tuple[str, ...] = ("word", "sentence")
+#: Longest text :func:`cached_clip` reads (a word, a phrase or an example sentence).
+MAX_CLIP_CHARS = 300
+
+
+def cached_clip(text: str, kind: str, language: str, cache_dir: Path,
+                synthesize: Optional[Callable[[str, str, str], bytes]] = None) -> Path:
+    """The MP3 of *text* in *language*, made on first use and kept in
+    ``cache_dir/<language>/<audio_name(text)>``.  Raises ``ValueError`` for
+    an unknown kind or language or an empty or overlong text, and
+    ``llm.LLMError`` when synthesis fails (nothing is written then)."""
+    text = " ".join(text.split())
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+    if language not in languages.codes():
+        raise ValueError(f"unknown language {language!r}")
+    if not text or len(text) > MAX_CLIP_CHARS:
+        raise ValueError("nothing to read" if not text else "text too long to read")
+    folder = Path(cache_dir) / language
+    path = folder / audio_name(text)
+    if path.exists() and path.stat().st_size:
+        return path
+    data = (synthesize or openai_synthesize)(text, kind, language)
+    if not data:
+        raise llm.LLMError("The speech model returned no audio.", "unknown")
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    tmp.write_bytes(data)
+    tmp.replace(path)                            # never a half-written clip
+    return path

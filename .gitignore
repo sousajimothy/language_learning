@@ -28,6 +28,7 @@ output/study_pack_*.tsv
 output/study_pack_*.csv
 output/german.db
 output/backups/
+output/audio/
 # Pi data folder (docker compose, issue #68): german.db + snapshots
 data/
 

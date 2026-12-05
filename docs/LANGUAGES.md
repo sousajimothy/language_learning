@@ -58,7 +58,20 @@ Each language has its own plan, daily goal and new-word cap (#102). The streak a
 
 Grammar topics (explainers) live in one folder per language: `german_pipeline/explainers/de/`, `.../fr/` (#104). Each topic's JSON names its `level` (A1 to B2), `group` and `order`; the folder decides its language. The phone's Grammar card opens the hub of the active language (`GET /grammar?language=`), with every level listed and the empty ones marked "Coming soon". Konjunktiv II is a German B1 topic in the *Verbs* group; its slug, page URL and exercise rows did not change, so its progress carries on. French topics appear once #103 lets the phone switch language.
 
+## Enrichment and pronunciation
+
+`python cli.py enrich-vocab` (#39) sends the items that are not enriched yet in batches of one language each, with that language's prompt (#105). German keeps its prompt and fields exactly as before. A French item also gets, where the field is empty:
+
+- `de_mit_artikel`: the dictionary form with `le` / `la`, elided by the profile (`l'école`, but `le héros`). It is filled when it is empty or only repeats the bare word.
+- `plural` for nouns (`les écoles`), `word_type`, `en`.
+- `notes`: the part of speech and gender (`noun, feminine`), the feminine of adjectives (`adjective, feminine: grande`) and remarks such as an aspirated h, an irregular plural or a false friend. They are added after existing notes. The gender follows `le` / `la` when the article shows it.
+- one or two example sentences at the item's CEFR level when its source names one at the end (`cefr:fr:A1`, `pipeline:fr_b2`; `enrich.item_level`), else at A2.
+- Afrikaans (`af`) only with `enrich-vocab --afrikaans`; it is off by default. German items get Afrikaans when they are imported, as before.
+
+`--language fr` enriches only French items; `--dry-run` and `--preview N` work as before.
+
+Speech uses the profile's voice and instructions (`tts.py`), so French is read by a French speaker with French instructions. The practice app gets clips from `GET /audio/{vocab_id}?kind=word|sentence`: the item with its article or its example sentence, made on first use and kept as MP3 files in `$GERMAN_PIPELINE_AUDIO_DIR` (default `audio/` next to the database: `output/audio/` on the PC, `/data/audio` in the container on the Pi). The phone shows a 🔊 button next to the answer and the example for languages other than German; German practice screens are unchanged.
+
 ## Still to come in epic #95
 
-- #105: French enrichment and pronunciation.
 - #103: the language switch in the phone app, the API and Streamlit. Until then, every screen shows German.
