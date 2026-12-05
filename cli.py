@@ -1546,7 +1546,7 @@ def _ask_items(con, items, n, display_n, pick) -> _SessionResult:
         else:
             user_answer = user_answer_raw
             is_correct, error_tags, similarity = grade_module.grade(
-                drill_type, gold_answer, user_answer
+                drill_type, gold_answer, user_answer, item.get("language")
             )
 
         # ── Display result ─────────────────────────────────────────────

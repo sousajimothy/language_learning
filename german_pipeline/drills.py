@@ -81,6 +81,13 @@ Drill types
     * **sentence/phrase items** — ``en_to_de`` + ``cloze`` + ``mcq_en_to_de``
     * **short vocab items** — ``en_to_de`` + ``mcq_en_to_de``
     * **small pool (< _MCQ_POOL_MIN)** — MCQ types omitted; same mix as Step 8
+
+Languages (issue #101)
+----------------------
+Articles, the noun check and the prompt wording come from the item's
+language profile (:mod:`german_pipeline.languages`, ``item["language"]``,
+German when absent).  Drill type names are the same in every language:
+``en_to_de`` is "English → the item's language".
 """
 
 from __future__ import annotations
@@ -88,18 +95,11 @@ from __future__ import annotations
 import random
 import re
 
-from german_pipeline import contrast, explainers, sep_verbs
+from german_pipeline import contrast, explainers, languages, sep_verbs
 
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-
-# All German definite articles, lower-cased and followed by a space so we can
-# strip them cleanly.  All three are exactly 4 characters (article + space).
-_ARTICLE_PREFIXES: tuple[str, ...] = ("der ", "die ", "das ")
-
-# Matches "Substantiv" anywhere in the notes field (case-insensitive).
-_NOUN_NOTES_RE: re.Pattern[str] = re.compile(r"\bSubstantiv\b", re.IGNORECASE)
 
 # Punctuation characters that indicate a sentence/phrase (cloze eligibility).
 _SENTENCE_PUNCT_RE: re.Pattern[str] = re.compile(
@@ -119,26 +119,30 @@ _MCQ_POOL_MIN: int = 8
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _extract_article_and_noun(de_mit_artikel: str) -> tuple[str, str] | None:
-    """If *de_mit_artikel* starts with a definite article, return ``(article, noun)``.
+def _extract_article_and_noun(
+    de_mit_artikel: str, profile: languages.Profile | None = None,
+) -> tuple[str, str] | None:
+    """If *de_mit_artikel* starts with an article an article drill can ask
+    for, return ``(article, noun)``.
 
-    ``article`` is the lower-cased article (``"der"``, ``"die"``, or ``"das"``).
-    ``noun`` is the remainder of the string with its original casing preserved.
-    Returns ``None`` when no article is found.
+    ``article`` is the lower-cased article (German ``"der"``, ``"die"`` or
+    ``"das"``; one of the profile's ``article_choices``).  ``noun`` is the
+    remainder of the string with its original casing preserved.  Returns
+    ``None`` when there is no such article (French ``l'`` / ``les`` don't
+    show the gender).  *profile* defaults to German.
     """
-    lower = de_mit_artikel.lower()
-    for prefix in _ARTICLE_PREFIXES:
-        if lower.startswith(prefix):
-            article  = prefix.rstrip()               # "der" / "die" / "das"
-            noun     = de_mit_artikel[len(prefix):]  # original casing kept
-            return article, noun
-    return None
+    profile = profile or languages.get()
+    parsed = profile.split_article(de_mit_artikel)
+    if parsed is None or parsed[0] not in profile.article_choices:
+        return None
+    return parsed
 
 
 def _is_noun(item: dict) -> bool:
-    """Return ``True`` when the vocab item is identifiable as a German noun.
+    """Return ``True`` when the vocab item is identifiable as a noun in its
+    language (:meth:`languages.Profile.is_noun`).
 
-    Two signals are checked; *either* is sufficient:
+    For German, *either* signal is sufficient:
 
     1. ``notes`` contains the word "Substantiv" — the most reliable signal,
        set by the pipeline importer for every noun.
@@ -147,22 +151,7 @@ def _is_noun(item: dict) -> bool:
        sentences that happen to begin with a definite article
        (e.g. ``"Das Sofa ist bequem. Das Zimmer…"``).
     """
-    de_mit = (item.get("de_mit_artikel") or "").strip()
-    notes  = (item.get("notes") or "").strip()
-
-    # Primary signal: notes explicitly mentions Substantiv
-    if _NOUN_NOTES_RE.search(notes):
-        return True
-
-    # Fallback: article prefix — only accepted when the remainder looks like
-    # a noun/noun-phrase (no sentence-ending punctuation, reasonably short)
-    result = _extract_article_and_noun(de_mit)
-    if result is not None:
-        _, noun = result
-        if "." not in noun and "!" not in noun and "?" not in noun:
-            return True
-
-    return False
+    return languages.for_item(item).is_noun(item)
 
 
 def _is_sentence_eligible(item: dict) -> bool:
@@ -372,7 +361,7 @@ def _core_lemma(item: dict) -> str:
     """
     if _is_noun(item):
         de_mit = (item.get("de_mit_artikel") or "").strip()
-        parsed = _extract_article_and_noun(de_mit)
+        parsed = languages.for_item(item).split_article(de_mit)
         if parsed is not None:
             return parsed[1]   # noun without article
     return (item.get("de") or "").strip()
@@ -461,30 +450,33 @@ def _make_mcq_en_to_de(
     choices     = [c for c, _ in choices_tagged]
     correct_idx = next(i for i, (_, ok) in enumerate(choices_tagged) if ok)
 
-    return f"Which German matches: {en}?", choices, correct_idx
+    return (languages.for_item(target_item).text("mcq_prompt", en=en),
+            choices, correct_idx)
 
 
 def _make_mcq_article(
     target_item: dict,
     rng: random.Random,
 ) -> tuple[str, list[str], int] | None:
-    """Generate an article multiple-choice drill: choose der / die / das.
+    """Generate an article multiple-choice drill: choose der / die / das
+    (the profile's ``article_choices``).
 
     Returns ``(prompt, choices, correct_idx)`` or ``None`` when the item
     is not a noun or has no extractable article.
     """
+    profile = languages.for_item(target_item)
     de_mit = (target_item.get("de_mit_artikel") or "").strip()
-    parsed = _extract_article_and_noun(de_mit)
+    parsed = _extract_article_and_noun(de_mit, profile)
     if parsed is None:
         return None
     article, noun = parsed
 
-    choices_tagged = [(a, a == article) for a in ("der", "die", "das")]
+    choices_tagged = [(a, a == article) for a in profile.article_choices]
     rng.shuffle(choices_tagged)
     choices     = [c for c, _ in choices_tagged]
     correct_idx = next(i for i, (_, ok) in enumerate(choices_tagged) if ok)
 
-    return f"Choose the correct article: ___ {noun}", choices, correct_idx
+    return profile.text("mcq_article_prompt", noun=noun), choices, correct_idx
 
 
 # ---------------------------------------------------------------------------
@@ -521,6 +513,7 @@ def pick_drill(item: dict) -> tuple[str, str, str]:
     """
     de_mit = (item.get("de_mit_artikel") or item.get("de") or "").strip()
     en     = (item.get("en") or "").strip()
+    profile = languages.for_item(item)
 
     # Grammar exercise (issue #42): its own typed drill only.  (A choice
     # exercise needs options, which this single-item version doesn't show.)
@@ -538,7 +531,7 @@ def pick_drill(item: dict) -> tuple[str, str, str]:
 
     # Build the pool of eligible drill types
     eligible: list[str] = ["en_to_de"]
-    if _is_noun(item) and _extract_article_and_noun(de_mit) is not None:
+    if _is_noun(item) and _extract_article_and_noun(de_mit, profile) is not None:
         eligible.append("article")
     if sep_data is not None:
         eligible.append("sep_verb")          # replaces cloze (issue #38)
@@ -548,12 +541,12 @@ def pick_drill(item: dict) -> tuple[str, str, str]:
     drill_type = random.choice(eligible)
 
     if drill_type == "en_to_de":
-        return "en_to_de", f"Translate to German: {en}", de_mit
+        return "en_to_de", profile.text("translate_prompt", en=en), de_mit
 
     if drill_type == "article":
         # ── article drill ──────────────────────────────────────────────────
-        article, noun = _extract_article_and_noun(de_mit)  # type: ignore[misc]
-        return "article", f"Article? ___ {noun}", article
+        article, noun = _extract_article_and_noun(de_mit, profile)  # type: ignore[misc]
+        return "article", profile.text("article_prompt", noun=noun), article
 
     if drill_type == "sep_verb":
         return "sep_verb", sep_data[0], sep_data[1]  # type: ignore[index]
@@ -601,7 +594,7 @@ def gold_answer(item: dict, drill_type: str) -> str | None:
         if not _is_noun(item):
             return None
         src = de_mit if drill_type == "article" else (item.get("de_mit_artikel") or "").strip()
-        parsed = _extract_article_and_noun(src)
+        parsed = _extract_article_and_noun(src, languages.for_item(item))
         return parsed[0] if parsed else None
     if drill_type == "cloze":
         made = _make_cloze(item)
@@ -679,6 +672,7 @@ def pick_drill_with_pool(
 
     de_mit = (item.get("de_mit_artikel") or item.get("de") or "").strip()
     en     = (item.get("en") or "").strip()
+    profile = languages.for_item(item)
 
     # ── Pre-compute optional drills ───────────────────────────────────────
     # MCQ helpers consume rng state (distractor shuffle + choice shuffle)
@@ -700,14 +694,14 @@ def pick_drill_with_pool(
     if len(pool_items) >= _MCQ_POOL_MIN:
         if need_mcq_en:
             mcq_en_data = _make_mcq_en_to_de(item, pool_items, rng)
-        if need_mcq_art and _is_noun(item) and _extract_article_and_noun(de_mit) is not None:
+        if need_mcq_art and _is_noun(item) and _extract_article_and_noun(de_mit, profile) is not None:
             mcq_art_data = _make_mcq_article(item, rng)
 
     # ── Build eligible pool (filtered by allowed_types) ───────────────────
     eligible: list[str] = []
     if allowed_types is None or "en_to_de" in allowed_types:
         eligible.append("en_to_de")
-    if _is_noun(item) and _extract_article_and_noun(de_mit) is not None:
+    if _is_noun(item) and _extract_article_and_noun(de_mit, profile) is not None:
         if allowed_types is None or "article" in allowed_types:
             eligible.append("article")
     # A separable-verb drill replaces the cloze drill built from the same
@@ -729,11 +723,11 @@ def pick_drill_with_pool(
     drill_type = rng.choice(eligible)
 
     if drill_type == "en_to_de":
-        return "en_to_de", f"Translate to German: {en}", de_mit, None, None
+        return "en_to_de", profile.text("translate_prompt", en=en), de_mit, None, None
 
     if drill_type == "article":
-        article, noun = _extract_article_and_noun(de_mit)  # type: ignore[misc]
-        return "article", f"Article? ___ {noun}", article, None, None
+        article, noun = _extract_article_and_noun(de_mit, profile)  # type: ignore[misc]
+        return "article", profile.text("article_prompt", noun=noun), article, None, None
 
     if drill_type == "cloze":
         cloze_prompt, gold = cloze_data  # type: ignore[misc]

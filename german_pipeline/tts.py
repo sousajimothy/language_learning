@@ -28,31 +28,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from german_pipeline import llm, word_trees
+from german_pipeline import languages, llm, word_trees
 
 DEFAULT_TTS_MODEL = "gpt-4o-mini-tts"
-DEFAULT_TTS_VOICE = "marin"
+DEFAULT_TTS_VOICE = languages.get("de").tts_voice
 
 ROOT = Path(__file__).resolve().parents[1]
 WORD_TREES_DIR = ROOT / "word_trees"
 AUDIO_DIR = WORD_TREES_DIR / "audio"
 MANIFEST_NAME = "manifest.js"
 
-# Instructions in German: a lone word such as "bekommen" otherwise often comes
-# out as English ("be common"). Tested on 14 such words: German instructions were
-# heard as German 12/14 times vs 8/14 with English instructions.
-INSTRUCTIONS = {
-    "word": (
-        "Du bist eine deutsche Muttersprachlerin und liest ein einzelnes deutsches Wort aus dem "
-        "Wörterbuch vor. Sprich es mit hochdeutscher Aussprache, deutlich und etwas langsam. "
-        "Das Wort ist Deutsch, niemals Englisch."
-    ),
-    "sentence": (
-        "Du bist eine deutsche Muttersprachlerin und liest einen Beispielsatz für Deutschlernende vor. "
-        "Sprich hochdeutsch, natürlich und in ruhigem, etwas langsamem Tempo. "
-        "Der Satz ist Deutsch, niemals Englisch."
-    ),
-}
+# Instructions in German (from the German language profile, issue #101): a
+# lone word such as "bekommen" otherwise often comes out as English.
+INSTRUCTIONS = languages.get("de").tts_instructions
 
 # Verification: a clip passes when speech recognition hears the right German.
 WORD_PASS = 1.0

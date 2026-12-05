@@ -50,12 +50,21 @@ Error tags
                  a different number of words than the gaps.
 
 :func:`feedback_note` turns the tags into one short line for any UI.
+
+Languages (issue #101)
+----------------------
+The normaliser and the accent policy come from the answer's language
+profile (:mod:`german_pipeline.languages`); the rules above are German's.
+French uses the same steps with its own letters: ``oe``/``ae`` for
+``œ``/``æ`` is accepted, a missing or wrong accent is a mistake, tagged
+``"accent"``.
 """
 
 from __future__ import annotations
 
 import difflib
-import re
+
+from german_pipeline import languages
 
 # ---------------------------------------------------------------------------
 # Tuneable constants
@@ -86,33 +95,25 @@ _TYPO_DRILLS: frozenset[str] = frozenset({"en_to_de", "cloze", "contrast"})
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-_WHITESPACE_RE: re.Pattern[str] = re.compile(r"\s+")
-
-_UMLAUTS = "äöüß"
-_TRANSLIT = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+_GERMAN = languages.get("de")
 
 
-def _normalize(s: str) -> str:
-    """Strip, collapse internal whitespace, and lower-case *s*.
-
-    ``lower()`` rather than ``casefold()`` so that ``ß`` survives and can be
-    told apart from ``ss`` (casefold turns ``ß`` into ``ss``).
-    """
-    return _WHITESPACE_RE.sub(" ", s.strip()).lower()
+def _normalize(s: str, profile: languages.Profile = _GERMAN) -> str:
+    """The profile's answer normaliser.  German: strip, collapse internal
+    whitespace, and lower-case (``lower()`` so that ``ß`` survives)."""
+    return profile.normalize(s)
 
 
-def _translit(s: str) -> str:
-    """ä → ae, ö → oe, ü → ue, ß → ss (the accepted way to type without them)."""
-    return s.translate(_TRANSLIT)
+def _translit(s: str, profile: languages.Profile = _GERMAN) -> str:
+    """The accepted way to type without the special letters
+    (German: ä → ae, ö → oe, ü → ue, ß → ss)."""
+    return profile.accent.transliterate(s)
 
 
-def _strip_umlauts(s: str) -> str:
-    """Key that ignores umlaut dots (``schön`` = ``schon`` = ``schoen``);
-    ``ß`` counts as ``ss``."""
-    s = _translit(s)
-    for a, b in (("ae", "a"), ("oe", "o"), ("ue", "u")):
-        s = s.replace(a, b)
-    return s
+def _strip_umlauts(s: str, profile: languages.Profile = _GERMAN) -> str:
+    """Key that ignores the marks (``schön`` = ``schon`` = ``schoen``;
+    ``ß`` counts as ``ss``)."""
+    return profile.accent.strip(s)
 
 
 def _edit_distance(a: str, b: str) -> int:
@@ -130,15 +131,17 @@ def _edit_distance(a: str, b: str) -> int:
     return prev[-1]
 
 
-def _typo_check(gold: str, user: str) -> str | None:
-    """``"typo"`` when *user* is *gold* with small slips, ``"umlaut"`` when a
-    slip touches an umlaut/ß, else ``None``.  Both are normalised already."""
+def _typo_check(gold: str, user: str, profile: languages.Profile = _GERMAN) -> str | None:
+    """``"typo"`` when *user* is *gold* with small slips, the accent tag
+    (German ``"umlaut"``) when a slip touches an umlaut/ß (an accented
+    letter), else ``None``.  Both are normalised already."""
     g_words, u_words = gold.split(" "), user.split(" ")
     if len(g_words) != len(u_words):
         return None
     umlaut = False
+    marked = profile.accent.chars
     for g, u in zip(g_words, u_words):
-        if _translit(g) == _translit(u):
+        if _translit(g, profile) == _translit(u, profile):
             continue
         if len(g) < _TYPO_MIN_LEN or g[-_TYPO_FIXED_END:] != u[-_TYPO_FIXED_END:]:
             return None
@@ -146,10 +149,10 @@ def _typo_check(gold: str, user: str) -> str | None:
         if _edit_distance(g, u) > allowed:
             return None
         ops = difflib.SequenceMatcher(None, g, u, autojunk=False).get_opcodes()
-        if any(tag != "equal" and any(c in _UMLAUTS for c in g[i1:i2] + u[j1:j2])
+        if any(tag != "equal" and any(c in marked for c in g[i1:i2] + u[j1:j2])
                for tag, i1, i2, j1, j2 in ops):
             umlaut = True
-    return "umlaut" if umlaut else "typo"
+    return profile.accent.tag if umlaut else "typo"
 
 
 # ---------------------------------------------------------------------------
@@ -160,8 +163,12 @@ def grade(
     drill_type: str,
     gold_answer: str,
     user_answer: str,
+    language: str | None = None,
 ) -> tuple[bool, str, float | None]:
     """Grade *user_answer* against *gold_answer* for the given *drill_type*.
+
+    *language* (default German) picks the normaliser and accent policy
+    (:mod:`german_pipeline.languages`).
 
     Parameters
     ----------
@@ -183,7 +190,8 @@ def grade(
         * ``"article"``   wrong article drill answer
         * ``"near_miss"`` fuzzy answer in the 0.80 – 0.92 band
         * ``"typo"``      correct with a small typo
-        * ``"umlaut"``    umlaut/ß issue (correct if written ae/oe/ue/ss)
+        * ``"umlaut"``    umlaut/ß issue (correct if written ae/oe/ue/ss);
+          French: ``"accent"``
 
         ``similarity`` — ``float`` in [0, 1] when a
         ``SequenceMatcher`` ratio was computed (fuzzy mode, non-exact
@@ -202,8 +210,10 @@ def grade(
         ok, tags = explainers.grade_answer(gold_answer, user_answer)
         return ok, tags, None
 
-    norm_gold = _normalize(gold_answer)
-    norm_user = _normalize(user_answer)
+    profile = languages.get(language)
+    tag = profile.accent.tag
+    norm_gold = _normalize(gold_answer, profile)
+    norm_user = _normalize(user_answer, profile)
 
     # ── Exact match short-circuits everything ─────────────────────────────
     if norm_gold == norm_user:
@@ -214,18 +224,18 @@ def grade(
         return False, "article", None
 
     # ── Umlauts / ß: ae-oe-ue-ss accepted, missing or wrong ones not ──────
-    if _translit(norm_gold) == _translit(norm_user):
-        return True, "umlaut", None
-    if _strip_umlauts(norm_gold) == _strip_umlauts(norm_user):
-        return False, "umlaut", None
+    if _translit(norm_gold, profile) == _translit(norm_user, profile):
+        return True, tag, None
+    if _strip_umlauts(norm_gold, profile) == _strip_umlauts(norm_user, profile):
+        return False, tag, None
 
     # ── Small typos in typed words ────────────────────────────────────────
     if drill_type in _TYPO_DRILLS:
-        slip = _typo_check(norm_gold, norm_user)
+        slip = _typo_check(norm_gold, norm_user, profile)
         if slip == "typo":
             return True, "typo", None
-        if slip == "umlaut":
-            return False, "umlaut", None
+        if slip == tag:
+            return False, tag, None
 
     # ── Short answers: strict equality only ───────────────────────────────
     if len(norm_gold) < _STRICT_LENGTH_THRESHOLD:
@@ -244,14 +254,15 @@ def grade(
 
 
 def feedback_note(is_correct: bool, error_tags: str, expected: str,
-                  item: dict | None = None) -> str | None:
+                  item: dict | None = None, language: str | None = None) -> str | None:
     """One short line explaining a flagged answer, or ``None``.
 
     Shared by the phone app (through the API), the Practice page and the CLI
     so every UI words typo and umlaut feedback the same way.  With *item*, a
     wrong answer to a grammar explainer exercise (issue #42) gets the rule
     the exercise practises, and any answer to a contrast card (issue #45)
-    the explanation of the correction.
+    the explanation of the correction.  The accent wording comes from the
+    language profile (*language*, else the item's, else German).
     """
     tags = set((error_tags or "").split())
     if item is not None:
@@ -269,8 +280,10 @@ def feedback_note(is_correct: bool, error_tags: str, expected: str,
         return sep_note
     if "typo" in tags and is_correct:
         return f"Accepted with a small typo. Spelling: {expected}"
-    if "umlaut" in tags:
+    profile = languages.get(language) if language else (
+        languages.for_item(item) if item is not None else languages.get())
+    if profile.accent.tag in tags:
         if is_correct:
-            return f"Accepted. With umlauts/ß it's written: {expected}"
-        return f"Watch the umlauts and ß: {expected}"
+            return profile.accent.accepted_note.format(expected=expected)
+        return profile.accent.mistake_note.format(expected=expected)
     return None

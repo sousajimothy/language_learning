@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from german_pipeline import srs, xp
+from german_pipeline import languages, srs, xp
 
 # ---------------------------------------------------------------------------
 # DDL — one constant per table keeps init_db() easy to extend
@@ -901,7 +901,8 @@ def fetch_vocab_by_ids(
     """Return full ``vocab_items`` rows for the given *ids*.
 
     Returns dicts with keys: ``id``, ``de``, ``de_mit_artikel``, ``en``,
-    ``af``, ``notes``, ``source``, ``word_type``.  Order is not guaranteed — callers
+    ``af``, ``notes``, ``source``, ``word_type``, ``language`` (``'de'`` on a
+    DB without the v6 column).  Order is not guaranteed — callers
     should build a ``{id: row}`` lookup dict when they need random access.
 
     Returns an empty list immediately when *ids* is empty.
@@ -909,8 +910,9 @@ def fetch_vocab_by_ids(
     if not ids:
         return []
     placeholders = ", ".join("?" * len(ids))
+    lang = "language" if has_language_column(con) else f"'{DEFAULT_LANGUAGE}' AS language"
     sql = (
-        f"SELECT id, de, de_mit_artikel, en, af, notes, source, word_type "
+        f"SELECT id, de, de_mit_artikel, en, af, notes, source, word_type, {lang} "
         f"FROM vocab_items WHERE id IN ({placeholders})"
     )
     old_factory = con.row_factory
@@ -1151,7 +1153,7 @@ def select_practice_items(
     # ── Build WHERE clause ────────────────────────────────────────────────
     frag, params, _ = vocab_filter(con, source, source_prefix, default_pipeline_only, language)
     where = f"WHERE {frag}"
-    # The noun check below reads German notes and articles (#100).
+    # The noun check below is per language (languages.noun_sql_case, #101).
     lang_col = "v.language" if has_language_column(con) else f"'{DEFAULT_LANGUAGE}'"
 
     # ── Python-computed cutoff (avoids SQLite datetime() format mismatch) ─
@@ -1225,14 +1227,10 @@ def select_practice_items(
         "               THEN (near_miss_window * 1.0 / attempts_window) "
         f"                    * {_NEAR_MISS_BOOST} "
         "               ELSE 0.0 END "
-        # article-error boost: rate over article-drill attempts only, German
-        # nouns only (the check reads German notes and articles)
-        "        + CASE WHEN language = 'de' AND ( "
-        "                  notes LIKE '%Substantiv%' "
-        "                  OR TRIM(de_mit_artikel) LIKE 'der %' "
-        "                  OR TRIM(de_mit_artikel) LIKE 'die %' "
-        "                  OR TRIM(de_mit_artikel) LIKE 'das %' "
-        "              ) AND article_attempts_window > 0 "
+        # article-error boost: rate over article-drill attempts only, nouns
+        # only (each language's own noun check, from its profile)
+        f"        + CASE WHEN ({languages.noun_sql_case()}) "
+        "              AND article_attempts_window > 0 "
         "               THEN (article_wrong_window * 1.0 / article_attempts_window) "
         f"                    * {_ARTICLE_BOOST} "
         "               ELSE 0.0 END "
@@ -1267,6 +1265,7 @@ def select_practice_items(
             "notes":          row["notes"],
             "source":         row["source"],
             "word_type":      row["word_type"],   # contrast cards (#45)
+            "language":       row["language"],    # drills and grading (#101)
             "due":            due_map[row["id"]],
         }
         for row in rows
