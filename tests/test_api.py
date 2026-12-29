@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import sqlite3
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 
@@ -70,6 +71,14 @@ def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200
     assert r.json()["status"] == "ok" and r.json()["schema_version"] == storage.SCHEMA_VERSION
+
+
+def test_concurrent_requests_can_use_and_close_connections_on_different_workers(client):
+    # FastAPI schedules dependency setup, the handler and cleanup separately.
+    routes = ["/health", "/queue", "/grammar", "/explainers"] * 2
+    with ThreadPoolExecutor(max_workers=len(routes)) as workers:
+        responses = list(workers.map(client.get, routes))
+    assert [response.status_code for response in responses] == [200] * len(routes)
 
 
 def test_queue_is_todays_plan_and_hides_answers(client):
@@ -320,7 +329,7 @@ def test_unreadable_db_is_503(db):
 
 def test_db_that_cannot_be_opened_is_503(db, monkeypatch):
     with TestClient(api.create_app(db)) as c:
-        def _fail(_path):
+        def _fail(_path, **kwargs):
             raise sqlite3.OperationalError("unable to open database file")
         monkeypatch.setattr(api.storage, "connect", _fail)
         assert c.get("/health").status_code == 503

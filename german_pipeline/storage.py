@@ -242,14 +242,15 @@ BUSY_TIMEOUT_S: float = 15.0
 # Public API
 # ---------------------------------------------------------------------------
 
-def connect(db_path: str | Path) -> sqlite3.Connection:
+def connect(db_path: str | Path, *, check_same_thread: bool = True) -> sqlite3.Connection:
     """Open (or create) a SQLite database at *db_path*.
 
     Foreign-key enforcement is enabled immediately via ``PRAGMA foreign_keys``.
     The caller is responsible for closing the connection when done.
     Waits up to ``BUSY_TIMEOUT_S`` for locks held by other processes.
+    Set ``check_same_thread=False`` only for sequential use across threads.
     """
-    con = sqlite3.connect(str(db_path), timeout=BUSY_TIMEOUT_S)
+    con = sqlite3.connect(str(db_path), timeout=BUSY_TIMEOUT_S, check_same_thread=check_same_thread)
     con.execute("PRAGMA foreign_keys = ON;")
     return con
 
