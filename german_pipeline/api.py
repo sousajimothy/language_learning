@@ -665,7 +665,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         if not path.is_file():
             raise HTTPException(503, "Database not available.")
         try:
-            con = storage.connect(path)
+            # FastAPI can run setup, the handler and cleanup on different
+            # workers. Each request uses its own connection sequentially.
+            con = storage.connect(path, check_same_thread=False)
         except sqlite3.Error:      # e.g. no read permission
             raise HTTPException(503, "Database not readable.")
         try:
